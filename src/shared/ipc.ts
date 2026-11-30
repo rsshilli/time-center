@@ -1,3 +1,5 @@
+import type { ChatAsk, ChatTicket } from "./chatMessage";
+
 /** The macOS permissions the app needs, in the order the onboarding screen shows them. */
 export type PermissionKind = "accessibility" | "screen" | "microphone" | "automation";
 
@@ -517,7 +519,29 @@ export interface TodoActionInfo {
 }
 
 /** The popups an item's menu can open. */
-export type TodoDialog = "qbdcode";
+export type TodoDialog = "qbdcode" | "chat";
+
+/** Somewhere a Google Chat message can go: one of your spaces, or a person you may not have messaged yet. */
+export interface ChatDestination {
+  /** "space:spaces/AAAA" for a space you're in, "person:jane@example.com" for someone in the directory. */
+  id: string;
+  /** e.g. "Jane Doe (direct message)" or "Engineering (room)". */
+  label: string;
+  /** Whether RyanBot has never posted there, so the message starts with its introduction. */
+  firstTime: boolean;
+}
+
+/** What the Chat popup starts with: Opus's pick of who to send to, other likely places, and the message. */
+export interface ChatDraft {
+  /** Opus's pick, or null when it named nobody who could be found (the popup's search fills it in). */
+  destination: ChatDestination | null;
+  /** Other places it might go, best first. */
+  alternatives: ChatDestination[];
+  /** Why Opus picked the destination, in a sentence. */
+  why: string;
+  /** The message without the robot or the introduction; composeChatMessage adds them. */
+  body: string;
+}
 
 /** What the QbDCode popup starts with. */
 export interface QbdcodeHandoff {
@@ -669,6 +693,10 @@ export const IPC = {
   moveTicket: "jira:move-ticket",
   prepareQbdcodeHandoff: "qbdcode:prepare",
   sendToQbdcode: "qbdcode:send",
+  chatTickets: "chat:tickets",
+  draftChat: "chat:draft",
+  findChatPeople: "chat:find-people",
+  sendChat: "chat:send",
   getTicketSends: "tickets:sends",
   getTicketWorktrees: "tickets:worktrees",
   sendTicketsToCowork: "tickets:cowork",
@@ -789,6 +817,14 @@ export interface TimeCenterApi {
   prepareQbdcodeHandoff(todoId: number): Promise<QbdcodeHandoff>;
   /** Starts a QbDCode chat in a worktree on the instructions, and returns the list with it recorded on the item. */
   sendToQbdcode(todoId: number, worktreePath: string, text: string): Promise<Todo[]>;
+  /** The Jira tickets "Share the Jira ticket" can offer for an item: its own first, then ones you made lately. */
+  chatTickets(todoId: number): Promise<ChatTicket[]>;
+  /** Has Opus pick who an item's Google Chat message goes to and write it for the purpose picked; nothing is sent. */
+  draftChat(todoId: number, ask: ChatAsk): Promise<ChatDraft>;
+  /** Looks people up in the directory, as places a Chat message can go. */
+  findChatPeople(query: string): Promise<ChatDestination[]>;
+  /** Sends the approved message (with the introduction when the preview showed it) and returns the list with it recorded. */
+  sendChat(todoId: number, destinationId: string, body: string, shownFirstTime: boolean): Promise<Todo[]>;
   /** Where your Jira tickets were sent from the TODO tab. */
   getTicketSends(): Promise<TicketSends>;
   /** Which of your qbdvision worktrees are on a branch naming each ticket, read from the branch names now. */

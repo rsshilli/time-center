@@ -1,6 +1,8 @@
 import { ipcMain } from "electron";
 import {
   IPC,
+  type ChatDestination,
+  type ChatDraft,
   type SprintTicketsReport,
   type TicketMove,
   MAX_TODO_CHARS,
@@ -15,6 +17,7 @@ import {
   type TodoSent,
   type TodoSource,
 } from "../../shared/ipc";
+import type { ChatTicket } from "../../shared/chatMessage";
 import { assertMoment, assertRowId } from "../ipcHandlers";
 import type { TicketHandoffApi } from "./ticketHandoff";
 import type { TodoStore } from "./TodoStore";
@@ -54,6 +57,13 @@ export interface TodoIpcDependencies {
   prepareQbdcodeHandoff(todo: Todo): QbdcodeHandoff;
   /** Starts the QbDCode chat; returns where it went. */
   sendToQbdcode(worktreePath: unknown, text: unknown): Promise<Omit<TodoSent, "at">>;
+  /** The Google Chat popup: Opus's draft, a directory search, and the send. */
+  chat: {
+    tickets(todo: Todo): Promise<ChatTicket[]>;
+    draft(todo: Todo, ask: unknown): Promise<ChatDraft>;
+    findPeople(query: unknown): Promise<ChatDestination[]>;
+    send(destinationId: unknown, body: unknown, shownFirstTime: unknown): Promise<Omit<TodoSent, "at" | "action">>;
+  };
   /** Sending your sprint's Jira tickets to Cowork or QbDCode. */
   tickets: TicketHandoffApi;
   now(): number;
@@ -104,12 +114,30 @@ export function registerTodoIpc(deps: TodoIpcDependencies): void {
   ipcMain.handle(IPC.getSprintTickets, () => deps.getSprintTickets());
   ipcMain.handle(IPC.listTicketMoves, (_event, key: unknown) => deps.listTicketMoves(key));
   ipcMain.handle(IPC.moveTicket, (_event, key: unknown, moveId: unknown) => deps.moveTicket(key, moveId));
-  ipcMain.handle(IPC.prepareQbdcodeHandoff,(_event, id: unknown) => deps.prepareQbdcodeHandoff(openTodo(deps.store, assertRowId(id))));
+  ipcMain.handle(IPC.prepareQbdcodeHandoff, (_event, id: unknown) => deps.prepareQbdcodeHandoff(openTodo(deps.store, assertRowId(id))));
   ipcMain.handle(IPC.sendToQbdcode, async (_event, id: unknown, path: unknown, text: unknown) => {
     await recordSent(deps, assertRowId(id), "qbdcode", () => deps.sendToQbdcode(path, text));
     return list();
   });
-  ipcMain.handle(IPC.getTicketSends, () => deps.tickets.getTicketSends());
+  ipcMain.handle(IPC.chatTickets, (_event, id: unknown) => deps.chat.tickets(openTodo(deps.store, assertRowId(id))));
+  ipcMain.handle(IPC.draftChat, (_event, id: unknown, ask: unknown) => deps.chat.draft(openTodo(deps.store, assertRowId(id)), ask));
+  ipcMain.handle(IPC.findChatPeople, (_event, query: unknown) => deps.chat.findPeople(query));
+  const chatsSending = new Set<number>();
+  ipcMain.handle(IPC.sendChat, async (_event, id: unknown, destinationId: unknown, body: unknown, shownFirstTime: unknown) => {
+    const todoId = assertRowId(id);
+    // One message per item at a time, so a second click can't post it twice.
+    if (chatsSending.has(todoId)) {
+      throw new Error("That message is already being sent.");
+    }
+    chatsSending.add(todoId);
+    try {
+      await recordSent(deps, todoId, "chat", async () => ({ action: "chat", ...(await deps.chat.send(destinationId, body, shownFirstTime)) }));
+    } finally {
+      chatsSending.delete(todoId);
+    }
+    return list();
+  });
+  ipcMain.handle(IPC.getTicketSends,() => deps.tickets.getTicketSends());
   ipcMain.handle(IPC.getTicketWorktrees, () => deps.tickets.getTicketWorktrees());
   ipcMain.handle(IPC.sendTicketsToCowork, (_event, keys: unknown) => deps.tickets.sendTicketsToCowork(keys));
   ipcMain.handle(IPC.prepareTicketsQbdcode, (_event, keys: unknown) => deps.tickets.prepareTicketsQbdcode(keys));

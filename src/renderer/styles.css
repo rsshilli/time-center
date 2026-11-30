@@ -2076,6 +2076,76 @@ button.sprint-status.doing {
   resize: vertical;
 }
 
+/* The Google Chat popup: who it goes to, a search for someone else, the message and exactly what will be posted. */
+.chat-dialog .chat-why {
+  margin: -6px 0 0;
+  font-size: 12px;
+}
+
+.chat-purposes {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chat-purposes legend {
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+
+.chat-purpose label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.chat-purpose-detail {
+  margin: 6px 0 0 24px;
+}
+
+.chat-purpose-detail select,
+.chat-purpose-detail textarea {
+  width: 100%;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 8px;
+  box-sizing: border-box;
+}
+
+.dialog-actions .chat-back {
+  margin-right: auto;
+}
+
+.chat-find {
+  display: flex;
+  gap: 8px;
+}
+
+.chat-find input {
+  flex: 1;
+}
+
+.chat-preview {
+  border-left: 3px solid var(--line);
+  padding: 4px 0 4px 10px;
+  font-size: 12px;
+}
+
+.chat-preview p {
+  margin: 4px 0 0;
+  font-size: 14px;
+  white-space: pre-wrap;
+}
+
 /*
  * A narrow window, shrunk beside a meeting: one column, so what's said and the TODOs stay readable. The live
  * call's transcript sits above its TODOs; each turn puts its time and speaker on a line above the words, and each

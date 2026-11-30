@@ -183,6 +183,20 @@ The item then shows a **Claude Cowork ↗** link back to Cowork, where the task 
 **Send to QbDCode…** opens a popup with the instructions (the item, its call, and what was said around then),
 ready to edit, and a list of your qbdvision worktrees; **Send** starts a QbDCode chat in the one you pick.
 
+**Send a Google Chat message…** first asks what the message is for: **Delegate this task to somebody**,
+**Give an update on how it's going**, **Share the Jira ticket that has been created** (pick from the item's own
+tickets, then ones you created in the last 14 days; the ticket's link is always in the message), or **Other**
+(type what it should say). Then Opus (on Bedrock) picks who it's for and writes a short message for that purpose.
+**← Change what it's for** goes back to change the choice.
+The popup shows who it goes to at the top, with Opus's reason. You can pick another of your spaces, or type a
+name or email under "Someone else". The message is editable, and **Will be posted as** shows exactly what goes
+out. Nothing is sent until **Send**. Messages go from your own Google account and always start with 🤖. The
+first time RyanBot posts in a space, the message also opens with "Hi, I'm RyanBot, an AI assistant posting
+for Ryan." Someone you've never messaged gets a new direct message. The popup uses QbDCode's Google Chat
+sign-in (`~/.qbdcode/google-chat-send.json`, made with `node scripts/google-chat-signin.js --send` in QbDCode).
+People are found from the members of your 60 most recent spaces, because directory search is switched off in
+that Google project.
+
 ### Weekly backup to S3
 
 Under **Settings → Weekly backup**, enter a bucket, its region and an AWS profile name from `~/.aws`. You

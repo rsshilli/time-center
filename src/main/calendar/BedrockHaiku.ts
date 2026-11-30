@@ -7,6 +7,9 @@ export const BEDROCK_HAIKU_MODEL = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
 /** Sonnet 5.5 on Amazon Bedrock, for questions about calls (probed 2026-11-09: answers on this account). */
 export const BEDROCK_SONNET_MODEL = "us.anthropic.claude-sonnet-5-5";
 
+/** Opus 5.5 on Amazon Bedrock, for writing Google Chat messages (probed 2026-11-26: answers on this account). */
+export const BEDROCK_OPUS_MODEL = "us.anthropic.claude-opus-5-5";
+
 /** Used when the shell sets no AWS_REGION. */
 const DEFAULT_REGION = "us-east-1";
 

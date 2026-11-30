@@ -297,7 +297,7 @@ export function jiraDraftText(todo: Todo, deps: Pick<HandoffDependencies, "callT
  * @param deps Where the call's transcript is read from.
  * @returns The lines, starting with a blank one, or none when the item didn't come from a call.
  */
-function callContext(todo: Todo, deps: Pick<HandoffDependencies, "callTranscript">): string[] {
+export function callContext(todo: Todo, deps: Pick<HandoffDependencies, "callTranscript">): string[] {
   const parts: string[] = [];
   const source = todo.source;
   if (source) {

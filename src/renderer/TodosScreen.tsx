@@ -2,6 +2,7 @@ import type { Editor } from "@tiptap/react";
 import { type DragEvent, Fragment, useEffect, useRef, useState } from "react";
 import { TODO_SECTIONS, type Todo, type TodoActionInfo, type TodoDialog, type TodoLayout, type TodoSection } from "../shared/ipc";
 import { readableError } from "./CalendarSettings";
+import { ChatDialog } from "./ChatDialog";
 import { QbdcodeDialog } from "./QbdcodeDialog";
 import { uniqueSends } from "../shared/sends";
 import { sentUrl } from "./sentUrl";
@@ -482,6 +483,18 @@ function TodoRow({ todo, actions, update, onOpenCall, drag, showSection }: RowPr
           prepare={() => window.timeCenter.prepareQbdcodeHandoff(todo.id)}
           send={async (path, text) => {
             const list = await window.timeCenter.sendToQbdcode(todo.id, path, text);
+            await update(async () => list);
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === "chat" && (
+        <ChatDialog
+          listTickets={() => window.timeCenter.chatTickets(todo.id)}
+          prepare={(ask) => window.timeCenter.draftChat(todo.id, ask)}
+          find={(query) => window.timeCenter.findChatPeople(query)}
+          send={async (destinationId, body, shownFirstTime) => {
+            const list = await window.timeCenter.sendChat(todo.id, destinationId, body, shownFirstTime);
             await update(async () => list);
           }}
           onClose={() => setDialog(null)}

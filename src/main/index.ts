@@ -20,7 +20,9 @@ import { readJoinMode, registerCalendarIpc } from "./calendar/calendarIpc";
 import { GoogleAuth, builtInGoogleClient } from "./calendar/GoogleAuth";
 import { JoinScheduler, type Notice } from "./calendar/JoinScheduler";
 import { MeetingJoiner, openInChrome } from "./calendar/MeetingJoiner";
-import { BEDROCK_SONNET_MODEL, BedrockHaiku } from "./calendar/BedrockHaiku";
+import { BEDROCK_OPUS_MODEL, BEDROCK_SONNET_MODEL, BedrockHaiku } from "./calendar/BedrockHaiku";
+import { chatAction, draftChat, findChatPeople, listChatTickets, sendChat } from "./todos/chatHandoff";
+import { GoogleChat, readChatLogin } from "./todos/googleChat";
 import { MeetingTyper } from "./calendar/MeetingTyper";
 import { registerMeetingTypeIpc } from "./calendar/meetingTypeIpc";
 import type { CalendarEvent } from "./calendar/meetingLinks";
@@ -71,8 +73,10 @@ import { handleScreenshotScheme, registerScreenshotScheme } from "./screenshots/
 import { enableStartAtLoginOnce } from "./startAtLogin";
 import { SecretStore } from "./store/SecretStore";
 import { Store } from "./store/Store";
-import { CLAUDE_DESKTOP, type HandoffDependencies, handoffActions, prepareQbdcodeHandoff, sendToQbdcode } from "./todos/handoff";
+import { CLAUDE_DESKTOP, type HandoffDependencies, callContext, handoffActions, prepareQbdcodeHandoff, sendToQbdcode } from "./todos/handoff";
+import type { Todo } from "../shared/ipc";
 import {
+  listMyRecentTickets,
   listMySprintTickets,
   listMyTicketActivity,
   listTicketMoves,
@@ -327,9 +331,28 @@ async function main(): Promise<void> {
         });
       }),
   };
+  const chatHandoff = {
+    chat: new GoogleChat({ readLogin: () => readChatLogin(homedir()), fetch, now: () => Date.now() }),
+    model: new BedrockHaiku(undefined, BEDROCK_OPUS_MODEL),
+    settings: store,
+    context: (todo: Todo) => ["The TODO, from Ryan's Time Center list:", "", todo.markdown, ...callContext(todo, handoff)].join("\n"),
+    jira: {
+      recentTickets: (days: number) => listMyRecentTickets(jira, days),
+      readTicket: async (key: string) => {
+        const [ticket] = await readTicketBriefs(jira, [key]);
+        return { key: ticket.key, summary: ticket.summary, url: ticket.url, status: ticket.status };
+      },
+    },
+  };
   registerTodoIpc({
     store: new TodoStore(store.db),
-    actions: () => handoffActions(handoff),
+    actions: () => [...handoffActions(handoff), chatAction(chatHandoff)],
+    chat: {
+      tickets: (todo) => listChatTickets(chatHandoff, todo),
+      draft: (todo, ask) => draftChat(chatHandoff, todo, ask),
+      findPeople: (query) => findChatPeople(chatHandoff, query),
+      send: (destinationId, body, shownFirstTime) => sendChat(chatHandoff, destinationId, body, shownFirstTime),
+    },
     getJiraSettings: () => readJiraSettings(jira),
     saveJiraSettings: (input) => saveJiraSettings(jira, input),
     getSprintTickets: () => listMySprintTickets(jira),
