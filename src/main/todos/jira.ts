@@ -222,6 +222,30 @@ export async function listMySprintTickets(deps: JiraDependencies): Promise<Sprin
 }
 
 /**
+ * The tickets you created lately, newest first, for "Share the Jira ticket that has been created".
+ * @param deps The saved settings and fetch.
+ * @param days How far back to look.
+ * @returns Up to 15 tickets; none when Jira isn't set up.
+ */
+export async function listMyRecentTickets(deps: JiraDependencies, days: number): Promise<{ key: string; summary: string; url: string }[]> {
+  if (jiraUnavailable(deps)) {
+    return [];
+  }
+  const config = savedConfig(deps);
+  const params = new URLSearchParams({
+    jql: `creator = currentUser() AND created >= -${Math.max(1, Math.round(days))}d ORDER BY created DESC`,
+    fields: "summary",
+    maxResults: "15",
+  });
+  const reply = (await jiraRequest(deps.fetch, config, "GET", `/rest/api/3/search/jql?${params}`)) as { issues?: { key?: unknown; fields?: { summary?: unknown } }[] };
+  return (reply.issues ?? []).flatMap((issue) =>
+    typeof issue.key === "string" && TICKET_KEY.test(issue.key)
+      ? [{ key: issue.key, summary: typeof issue.fields?.summary === "string" ? issue.fields.summary : issue.key, url: `${config.site}/browse/${encodeURIComponent(issue.key)}` }]
+      : [],
+  );
+}
+
+/**
  * The states a ticket can be moved to from where it is now, as Jira's workflow allows. Each state is offered once
  * (two moves can lead to the same one), and the ticket's own state isn't.
  * @param deps The saved settings and fetch.
