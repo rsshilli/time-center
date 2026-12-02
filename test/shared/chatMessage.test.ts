@@ -52,6 +52,17 @@ describe("composeChatMessage", () => {
     expect(composeChatMessage("🤖  Is the fix ready?", false)).toBe("🤖 Is the fix ready?");
   });
 
+  it("should not introduce RyanBot twice when the message says \"this is RyanBot\" (the first real send, 2026-12-01)", () => {
+    const body = "Hi Nate, this is RyanBot, Ryan's new assistant. Yes, Ryan has one now too.";
+    expect(composeChatMessage(body, true)).toBe(`🤖 ${body}`);
+  });
+
+  it("should recognise the other ways of introducing itself", () => {
+    for (const body of ["RyanBot here. Is it ready?", "My name is RyanBot. Is it ready?", "Meet RyanBot, Ryan's assistant.", "It's RyanBot again."]) {
+      expect(composeChatMessage(body, true)).toBe(`🤖 ${body}`);
+    }
+  });
+
   it("should introduce the assistant by the name chosen in Settings", () => {
     expect(composeChatMessage("Is the fix ready?", true, "Jeeves")).toBe("🤖 Hi, I'm Jeeves, an AI assistant posting for Ryan. Is the fix ready?");
   });

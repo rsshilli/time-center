@@ -49,6 +49,8 @@ export interface AssistantApproval {
   result: string | null;
   /** A link to what was made, when there is one. */
   url: string | null;
+  /** For a Chat message, whether it's the first post there, so the card previews the introduction added to it. */
+  firstTime: boolean;
 }
 
 /** One turn shown in a conversation: something you said, or RyanBot's reply with what it did. */

@@ -511,7 +511,7 @@ function textOf(content: readonly ContentBlock[]): string {
  */
 function publicApproval(approval: StoredApproval): AssistantApproval {
   const { id, kind, title, text, state, result, url } = approval;
-  return { id, kind, title, text, state, result, url };
+  return { id, kind, title, text, state, result, url, firstTime: kind === "chat" && approval.payload.firstTime === true };
 }
 
 /**

@@ -151,10 +151,16 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: "send_chat_message",
     description:
-      "Proposes a Google Chat message from Ryan's account (it's posted as RyanBot, his assistant, with a robot emoji added). Others see it, so it becomes an approval card he can edit; nothing is sent until he approves. to is a person's name or a room's name.",
+      "Proposes a Google Chat message from Ryan's account, posted as you, his assistant. A robot emoji and, the first time you post somewhere, a one-line introduction of you are added automatically, so never greet with your name or say who you are. Others see it, so it becomes an approval card he can edit; nothing is sent until he approves. to is a person's name or a room's name.",
     input_schema: {
       type: "object",
-      properties: { to: { type: "string" }, message: { type: "string", description: "One to three short, plain sentences, written as Ryan's assistant." } },
+      properties: {
+        to: { type: "string" },
+        message: {
+          type: "string",
+          description: "One to three short, plain sentences, written as Ryan's assistant. No introduction (\"this is …\", \"I'm …\") and no robot emoji: both are added for you.",
+        },
+      },
       required: ["to", "message"],
     },
   },

@@ -315,6 +315,6 @@ describe("toTurns", () => {
       [{ id: 9, conversationId: 1, messageId: 2, kind: "chat", title: "Send", text: "Hi", payload: {}, state: "waiting", result: null, url: null, reported: false }],
     );
     expect(turns[0].scheduled).toBe(true);
-    expect(turns[1].approvals).toEqual([{ id: 9, kind: "chat", title: "Send", text: "Hi", state: "waiting", result: null, url: null }]);
+    expect(turns[1].approvals).toEqual([{ id: 9, kind: "chat", title: "Send", text: "Hi", state: "waiting", result: null, url: null, firstTime: false }]);
   });
 });

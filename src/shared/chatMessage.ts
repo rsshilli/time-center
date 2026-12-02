@@ -75,10 +75,23 @@ export function composeChatMessage(body: string, firstTime: boolean, name: strin
   if (text.startsWith(BOT_MARK)) {
     text = text.slice(BOT_MARK.length).trim();
   }
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  // Only an introduction counts, not a passing mention like "RyanBot will follow up".
-  if (firstTime && !new RegExp(`(?:^|\\W)I(?:'|’| a)m ${escaped}(?!\\w)`, "i").test(text)) {
+  if (firstTime && !introducesItself(text, name)) {
     text = `${botIntro(name)} ${text}`;
   }
   return `${BOT_MARK} ${text}`;
+}
+
+/**
+ * Whether a message already introduces the assistant ("I'm RyanBot", "this is RyanBot", "RyanBot here", "my name is
+ * RyanBot", "meet RyanBot"), so the automatic introduction would say it twice. A passing mention like "RyanBot will
+ * follow up" isn't an introduction.
+ * @param text The message.
+ * @param name The assistant's name.
+ * @returns Whether it introduces itself.
+ */
+function introducesItself(text: string, name: string): boolean {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const before = `(?:^|\\W)(?:I(?:'|’| a)m|this is|it(?:'|’)s|my name is|meet)\\s+${escaped}(?!\\w)`;
+  const after = `(?:^|\\W)${escaped}\\s+here(?!\\w)`;
+  return new RegExp(`${before}|${after}`, "i").test(text);
 }

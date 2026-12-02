@@ -9,6 +9,7 @@ import {
   MAX_ASSISTANT_MESSAGE_CHARS,
 } from "../shared/assistant";
 import { parseAssistantText, shortWhen, upcomingWhen, type Inline } from "./assistantText";
+import { composeChatMessage } from "../shared/chatMessage";
 import { useBotName } from "./botName";
 import { readableError } from "./CalendarSettings";
 import { DictationButton } from "./DictationButton";
@@ -370,6 +371,7 @@ function inline(runs: Inline[]): ReactNode[] {
  * @param props.onError Shows a problem.
  */
 function ApprovalCard({ approval, onError }: { approval: AssistantApproval; onError: (message: string | null) => void }) {
+  const name = useBotName();
   const [text, setText] = useState(approval.text ?? "");
   const waiting = approval.state === "waiting";
   return (
@@ -380,7 +382,15 @@ function ApprovalCard({ approval, onError }: { approval: AssistantApproval; onEr
       </div>
       {approval.text !== null &&
         (waiting ? (
-          <textarea className="ryanbot-card-text" value={text} rows={Math.min(8, Math.max(2, text.split("\n").length + 1))} onChange={(event) => setText(event.target.value)} />
+          <>
+            <textarea className="ryanbot-card-text" value={text} rows={Math.min(8, Math.max(2, text.split("\n").length + 1))} onChange={(event) => setText(event.target.value)} />
+            {approval.kind === "chat" && text.trim() !== "" && (
+              <div className="chat-preview">
+                <span className="muted">Will be posted as</span>
+                <p>{composeChatMessage(text, approval.firstTime, name)}</p>
+              </div>
+            )}
+          </>
         ) : (
           <div className="ryanbot-card-sent">{approval.text}</div>
         ))}
