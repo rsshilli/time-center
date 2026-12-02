@@ -31,7 +31,7 @@ export interface ClaudeCodeDeps {
 }
 
 /** A Messages API content block, as the app's features build them. */
-type Block = { type: string; text?: string; name?: string; input?: unknown; content?: unknown; id?: string; tool_use_id?: string };
+type Block = { type: string; text?: string; name?: string; input?: unknown; content?: unknown; id?: string; tool_use_id?: string; source?: unknown };
 
 /** A Messages API request, as the app's features build them. */
 interface MessagesBody {
@@ -94,11 +94,15 @@ export class ClaudeCode implements HaikuClient {
     const folder = await (this.login ??= this.findLogin(binary));
     const forced = forcedTool(request);
     const schema = forced ? forced.input_schema : request.tools?.length ? TOOL_ANSWER_SCHEMA : null;
-    const args = buildArgs(this.model, systemText(request), schema);
-    const output = await this.deps.run([binary, ...args], toPrompt(request), childEnv(folder), {
+    // Pictures and PDFs can only go in as Claude Code's streamed input, one JSON message per line.
+    const stream = hasMedia(request);
+    const args = buildArgs(this.model, systemText(request), schema, stream);
+    const input = stream ? `${JSON.stringify({ type: "user", message: { role: "user", content: toContent(request) } })}\n` : toPrompt(request);
+    const printed = await this.deps.run([binary, ...args], input, childEnv(folder), {
       timeoutMs: ANSWER_TIMEOUT_MS,
       signal: options.signal,
     });
+    const output = stream ? resultLine(printed) : printed;
     try {
       return fromResult(output, request, () => `toolu_cc_${Date.now().toString(36)}_${++this.calls}`);
     } catch (error) {
@@ -145,9 +149,10 @@ export class ClaudeCode implements HaikuClient {
  * @param model Which model.
  * @param system The system prompt, with the tool instructions added.
  * @param schema The structured answer's shape, or null for plain text.
+ * @param stream Whether the input is streamed JSON (needed for pictures and PDFs), which also streams the output.
  * @returns The arguments.
  */
-export function buildArgs(model: ClaudeModel, system: string, schema: object | null): string[] {
+export function buildArgs(model: ClaudeModel, system: string, schema: object | null, stream = false): string[] {
   return [
     "-p",
     "--model",
@@ -160,8 +165,7 @@ export function buildArgs(model: ClaudeModel, system: string, schema: object | n
     "--setting-sources",
     "",
     "--no-session-persistence",
-    "--output-format",
-    "json",
+    ...(stream ? ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"] : ["--output-format", "json"]),
     ...(schema ? ["--json-schema", JSON.stringify(schema)] : []),
   ];
 }
@@ -195,27 +199,96 @@ export function systemText(request: MessagesBody): string {
 
 /**
  * The conversation as one prompt. A single question goes as it is; a longer conversation is written out turn by
- * turn, with each tool call and its result, for Claude to carry on.
+ * turn, with each tool call and its result, for Claude to carry on. Pictures and PDFs show only as a mention here;
+ * toContent sends them.
  * @param request The request.
  * @returns The prompt.
  */
 export function toPrompt(request: MessagesBody): string {
+  return promptParts(request)
+    .map((part) => (typeof part === "string" ? part : `[${part.type === "image" ? "picture" : "document"}]`))
+    .join("");
+}
+
+/**
+ * The conversation as content blocks for Claude Code's streamed input: the same words as toPrompt, with each
+ * picture and PDF in its place.
+ * @param request The request.
+ * @returns The blocks.
+ */
+export function toContent(request: MessagesBody): Block[] {
+  const blocks: Block[] = [];
+  let text = "";
+  for (const part of promptParts(request)) {
+    if (typeof part === "string") {
+      text += part;
+      continue;
+    }
+    if (text.trim() !== "") {
+      blocks.push({ type: "text", text });
+    }
+    text = "";
+    blocks.push({ type: part.type, source: part.source });
+  }
+  if (text.trim() !== "") {
+    blocks.push({ type: "text", text });
+  }
+  return blocks;
+}
+
+/**
+ * @param request The request.
+ * @returns Whether any message carries a picture or a PDF.
+ */
+export function hasMedia(request: MessagesBody): boolean {
+  return (request.messages ?? []).some((message) => typeof message.content !== "string" && message.content.some(isMedia));
+}
+
+/**
+ * Finds the result in Claude Code's streamed output, one JSON object per line.
+ * @param printed What it printed.
+ * @returns The result line, for fromResult; everything printed when there's none, so the error says what came back.
+ */
+export function resultLine(printed: string): string {
+  const lines = printed.split("\n").filter((line) => line.trim() !== "");
+  for (let at = lines.length - 1; at >= 0; at--) {
+    try {
+      if ((JSON.parse(lines[at]) as { type?: unknown }).type === "result") {
+        return lines[at];
+      }
+    } catch {
+      // Not JSON; keep looking.
+    }
+  }
+  return printed;
+}
+
+/**
+ * The prompt in order: runs of words, with each picture or PDF between them.
+ * @param request The request.
+ * @returns The parts.
+ */
+function promptParts(request: MessagesBody): (string | Block)[] {
   const messages = request.messages ?? [];
   if (messages.length === 1 && messages[0].role === "user") {
     const only = messages[0].content;
     if (typeof only === "string") {
-      return only;
+      return [only];
     }
-    if (only.every((block) => block.type === "text")) {
-      return only.map((block) => block.text ?? "").join("\n\n");
+    if (only.every((block) => block.type === "text" || isMedia(block))) {
+      return joined(only.map((block) => (isMedia(block) ? block : (block.text ?? ""))), "\n\n");
     }
   }
   const names = new Map<string, string>();
-  const turns = messages.map((message) => {
+  const parts: (string | Block)[] = ["<conversation>\n"];
+  messages.forEach((message, index) => {
     const blocks: Block[] = typeof message.content === "string" ? [{ type: "text", text: message.content }] : message.content;
-    const parts = blocks.map((block) => {
+    const pieces = blocks.map((block): string | Block => {
       if (block.type === "text") {
         return block.text ?? "";
+      }
+      if (isMedia(block)) {
+        return block;
       }
       if (block.type === "tool_use") {
         names.set(String(block.id), String(block.name));
@@ -229,9 +302,31 @@ export function toPrompt(request: MessagesBody): string {
       return "";
     });
     const tag = message.role === "assistant" ? "assistant" : "user";
-    return `<${tag}>\n${parts.filter((part) => part !== "").join("\n")}\n</${tag}>`;
+    parts.push(`<${tag}>\n`, ...joined(pieces.filter((piece) => piece !== ""), "\n"), `\n</${tag}>`);
+    if (index < messages.length - 1) {
+      parts.push("\n");
+    }
   });
-  return `<conversation>\n${turns.join("\n")}\n</conversation>\n\nReply as the assistant to the last message.`;
+  parts.push("\n</conversation>\n\nReply as the assistant to the last message.");
+  return parts;
+}
+
+/**
+ * Puts a separator between parts, like Array.join but keeping pictures as they are.
+ * @param pieces The parts.
+ * @param separator What goes between them.
+ * @returns The parts with separators.
+ */
+function joined(pieces: (string | Block)[], separator: string): (string | Block)[] {
+  return pieces.flatMap((piece, index) => (index === 0 ? [piece] : [separator, piece]));
+}
+
+/**
+ * @param block A content block.
+ * @returns Whether it's a picture or a PDF.
+ */
+function isMedia(block: Block): boolean {
+  return block.type === "image" || block.type === "document";
 }
 
 /**

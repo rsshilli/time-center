@@ -77,61 +77,63 @@ export function SettingsScreen() {
     setForm({ ...form, [field]: event.target.value });
 
   return (
-    <section>
+    <div className="settings-screen">
       <BotNameSettings />
       <CalendarSettings />
       <MeetingTypeSettings />
       <JiraSettings />
       <VoiceSettings />
-      <h1>Weekly backup</h1>
-      <p className="lead">
-        Once a week, Time Center copies its database (your activity, meetings, transcripts and TODOs) to an
-        Amazon S3 bucket, encrypted. Screenshots and meeting audio stay on this Mac. Leave the bucket empty to
-        turn backups off.
-      </p>
+      <section className="backup-settings">
+        <h1>Weekly backup</h1>
+        <p className="lead">
+          Once a week, Time Center copies its database (your activity, meetings, transcripts and TODOs) to an
+          Amazon S3 bucket, encrypted. Screenshots and meeting audio stay on this Mac. Leave the bucket empty to
+          turn backups off.
+        </p>
 
-      <form className="settings" onSubmit={(event) => void save(event)}>
-        <label>
-          S3 bucket
-          <input value={form.bucket} onChange={update("bucket")} placeholder="e.g. ryan-time-center-backups" />
-        </label>
-        <label>
-          Region
-          <input value={form.region} onChange={update("region")} placeholder="us-east-1" />
-        </label>
-        <label>
-          AWS profile (from ~/.aws)
-          <input value={form.profile} onChange={update("profile")} placeholder="default" />
-        </label>
-        <label>
-          KMS key (optional)
-          <input value={form.kmsKeyId} onChange={update("kmsKeyId")} placeholder="Leave empty for the account's S3 key" />
-        </label>
-        <div className="actions">
-          <button type="submit">Save</button>
-          <button type="button" className="secondary" disabled={!status?.configured || working} onClick={() => void backUpNow()}>
-            Back up now
-          </button>
-          <button type="button" className="secondary" disabled={!status?.configured || working} onClick={() => void restore()}>
-            Restore latest backup…
-          </button>
-        </div>
-      </form>
+        <form className="settings" onSubmit={(event) => void save(event)}>
+          <label>
+            S3 bucket
+            <input value={form.bucket} onChange={update("bucket")} placeholder="e.g. ryan-time-center-backups" />
+          </label>
+          <label>
+            Region
+            <input value={form.region} onChange={update("region")} placeholder="us-east-1" />
+          </label>
+          <label>
+            AWS profile (from ~/.aws)
+            <input value={form.profile} onChange={update("profile")} placeholder="default" />
+          </label>
+          <label>
+            KMS key (optional)
+            <input value={form.kmsKeyId} onChange={update("kmsKeyId")} placeholder="Leave empty for the account's S3 key" />
+          </label>
+          <div className="actions">
+            <button type="submit">Save</button>
+            <button type="button" className="secondary" disabled={!status?.configured || working} onClick={() => void backUpNow()}>
+              Back up now
+            </button>
+            <button type="button" className="secondary" disabled={!status?.configured || working} onClick={() => void restore()}>
+              Restore latest backup…
+            </button>
+          </div>
+        </form>
 
-      <dl className="backup-status">
-        <dt>Last backup</dt>
-        <dd>{status?.lastSuccessAt ? new Date(status.lastSuccessAt).toLocaleString() : "Never"}</dd>
-        {status?.lastError && (
-          <>
-            <dt>Last error</dt>
-            <dd className="error">{status.lastError}</dd>
-          </>
-        )}
-      </dl>
-      {message && <p className="message">{message}</p>}
+        <dl className="backup-status">
+          <dt>Last backup</dt>
+          <dd>{status?.lastSuccessAt ? new Date(status.lastSuccessAt).toLocaleString() : "Never"}</dd>
+          {status?.lastError && (
+            <>
+              <dt>Last error</dt>
+              <dd className="error">{status.lastError}</dd>
+            </>
+          )}
+        </dl>
+        {message && <p className="message">{message}</p>}
+      </section>
       <RulesEditor />
       <IgnoredAppsEditor />
-    </section>
+    </div>
   );
 }
 

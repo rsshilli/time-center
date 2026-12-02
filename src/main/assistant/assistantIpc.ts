@@ -1,10 +1,12 @@
 import { ipcMain } from "electron";
 import { assertSchedule, nextRunTime } from "../../shared/assistant";
+import { ATTACHMENT_FILE, assertNewAttachments } from "../../shared/attachments";
 import { BOT_NAME_SETTING, assertBotName, readBotName } from "../../shared/botName";
 import { IPC } from "../../shared/ipc";
 import { assertRowId } from "../ipcHandlers";
 import type { Store } from "../store/Store";
 import type { AssistantStore } from "./AssistantStore";
+import type { AttachmentStore } from "./AttachmentStore";
 import type { RyanBot } from "./RyanBot";
 
 /** What RyanBot's requests are answered from. */
@@ -19,6 +21,10 @@ export interface AssistantIpcDependencies {
   settings: Pick<Store, "getSetting" | "setSetting">;
   /** Tells the window and the tray the name changed. */
   onNameChanged(name: string): void;
+  /** The files attached to messages. */
+  attachments: Pick<AttachmentStore, "saveAll" | "read" | "path" | "remove">;
+  /** Opens a file in the Mac's app for it. */
+  openPath(path: string): Promise<string>;
   now(): number;
 }
 
@@ -30,9 +36,22 @@ export function registerAssistantIpc(deps: AssistantIpcDependencies): void {
   const { bot, store } = deps;
   ipcMain.handle(IPC.listAssistantConversations, () => bot.list());
   ipcMain.handle(IPC.getAssistantThread, (_event, id: unknown) => bot.thread(assertRowId(id)));
-  ipcMain.handle(IPC.sendAssistantMessage, (_event, id: unknown, text: unknown) => {
-    const sent = bot.send(id === null ? null : assertRowId(id), text);
-    return sent.conversationId;
+  ipcMain.handle(IPC.sendAssistantMessage, (_event, id: unknown, text: unknown, files: unknown) => {
+    const conversationId = id === null ? null : assertRowId(id);
+    const saved = deps.attachments.saveAll(assertNewAttachments(files));
+    try {
+      return bot.send(conversationId, text, {}, saved).conversationId;
+    } catch (error) {
+      deps.attachments.remove(saved.map((attachment) => attachment.file));
+      throw error;
+    }
+  });
+  ipcMain.handle(IPC.getAssistantAttachment, (_event, file: unknown) => new Uint8Array(deps.attachments.read(assertAttachmentFile(file))));
+  ipcMain.handle(IPC.openAssistantAttachment, async (_event, file: unknown) => {
+    const problem = await deps.openPath(deps.attachments.path(assertAttachmentFile(file)));
+    if (problem) {
+      throw new Error(problem);
+    }
   });
   ipcMain.handle(IPC.deleteAssistantConversation, (_event, id: unknown) => bot.delete(assertRowId(id)));
   ipcMain.handle(IPC.undoAssistantStep, (_event, messageId: unknown, index: unknown) => {
@@ -78,4 +97,16 @@ export function registerAssistantIpc(deps: AssistantIpcDependencies): void {
     deps.onNameChanged(name);
     return name;
   });
+}
+
+/**
+ * Checks an attachment's name from the window, so it can only name a file in the attachments folder.
+ * @param file What came from the window.
+ * @returns The name.
+ */
+function assertAttachmentFile(file: unknown): string {
+  if (typeof file !== "string" || !ATTACHMENT_FILE.test(file)) {
+    throw new Error("That isn't an attachment.");
+  }
+  return file;
 }

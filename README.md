@@ -27,7 +27,10 @@ which Claude reads for action items. A TODO you hand to Claude (a Cowork task or
   ("every weekday at 5 PM, sum up my day") and it lists the task under **Upcoming**, runs it on time in its own
   chat, and shows the answer as a Mac notification you can click. A run missed while the Mac was asleep or the
   app was closed happens once, as soon as it can. Past chats are listed down the side; the mic button types what
-  you say. It runs on your Claude subscription, like the rest of the app (see below).
+  you say. Paste a picture, drop files on the chat, or press 📎 to attach pictures (PNG, JPEG, GIF, WebP), PDFs,
+  or text and code files, up to 10 a message; it reads them along with what you write. Attached files stay on
+  this Mac (`~/Library/Application Support/Time Center/assistant-files`, not in the weekly backup) and are
+  deleted with their chat. It runs on your Claude subscription, like the rest of the app (see below).
 - **My time tab.** A timeline of the day, with each stretch of time labelled by app, website or window and
   sorted into categories such as "Code review" or "Email". Click any stretch to see the screenshot taken
   then. To add time the Mac couldn't see, such as a call on your phone or a drive, drag across the timeline.

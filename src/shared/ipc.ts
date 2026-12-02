@@ -1,3 +1,4 @@
+import type { NewAttachment } from "./attachments";
 import type { AssistantConversation, AssistantTask, AssistantThread } from "./assistant";
 import type { ChatAsk, ChatTicket } from "./chatMessage";
 
@@ -726,6 +727,8 @@ export const IPC = {
   /** Sent from the main process: a conversation (or 0, the task list) changed. */
   assistantChanged: "assistant:changed",
   getBotName: "assistant:get-name",
+  getAssistantAttachment: "assistant:get-attachment",
+  openAssistantAttachment: "assistant:open-attachment",
   setBotName: "assistant:set-name",
   botNameChanged: "assistant:name-changed",
 } as const;
@@ -874,8 +877,12 @@ export interface TimeCenterApi {
   listAssistantConversations(): Promise<AssistantConversation[]>;
   /** One conversation with everything said in it, or null when it's gone. */
   getAssistantThread(conversationId: number): Promise<AssistantThread | null>;
-  /** Sends RyanBot a message (null starts a new conversation); answers with the conversation at once, the reply follows. */
-  sendAssistantMessage(conversationId: number | null, text: string): Promise<number>;
+  /** Sends RyanBot a message, with any files (null starts a new conversation); answers with the conversation at once, the reply follows. */
+  sendAssistantMessage(conversationId: number | null, text: string, files?: NewAttachment[]): Promise<number>;
+  /** An attached file's bytes, for its thumbnail. */
+  getAssistantAttachment(file: string): Promise<Uint8Array>;
+  /** Opens an attached file in the Mac's app for it. */
+  openAssistantAttachment(file: string): Promise<void>;
   deleteAssistantConversation(conversationId: number): Promise<void>;
   /** Takes back a change RyanBot made to your TODOs or tasks. */
   undoAssistantStep(messageId: number, index: number): Promise<void>;

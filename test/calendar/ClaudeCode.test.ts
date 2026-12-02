@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildArgs, ClaudeCode, type ClaudeCodeDeps, childEnv, fromResult, systemText, toPrompt } from "../../src/main/calendar/ClaudeCode";
+import { buildArgs, ClaudeCode, type ClaudeCodeDeps, childEnv, fromResult, hasMedia, resultLine, systemText, toContent, toPrompt } from "../../src/main/calendar/ClaudeCode";
 
 /** A JSON result as Claude Code prints it. */
 const result = (fields: object) => JSON.stringify({ type: "result", is_error: false, ...fields });
@@ -48,6 +48,49 @@ describe("ClaudeCode", () => {
   it("should pass on Claude's own error, such as a usage limit", async () => {
     const mac = fakeMac(JSON.stringify({ is_error: true, result: "Claude usage limit reached" }));
     await expect(new ClaudeCode("opus", mac).invoke({ messages: [{ role: "user", content: "x" }] })).rejects.toThrow("Claude said: Claude usage limit reached");
+  });
+});
+
+describe("ClaudeCode with pictures", () => {
+  it("should stream a request with a picture in as JSON and read the result line from the streamed output", async () => {
+    const printed = [JSON.stringify({ type: "system", subtype: "init" }), result({ result: "A login page." }), ""].join("\n");
+    const mac = fakeMac(printed);
+    const picture = { type: "image", source: { type: "base64", media_type: "image/png", data: "AQID" } };
+    const reply = await new ClaudeCode("opus", mac).invoke({ messages: [{ role: "user", content: [{ type: "text", text: "What's this?" }, picture] }] });
+
+    expect(reply).toEqual({ content: [{ type: "text", text: "A login page." }], stop_reason: "end_turn" });
+    const [args, input] = mac.run.mock.calls.at(-1) as [string[], string];
+    expect(args).toEqual(expect.arrayContaining(["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]));
+    expect(args).not.toContain("json");
+    expect(JSON.parse(input)).toEqual({ type: "user", message: { role: "user", content: [{ type: "text", text: "What's this?\n\n" }, picture] } });
+  });
+});
+
+describe("toContent", () => {
+  it("should keep pictures and PDFs in their place within a written-out conversation", () => {
+    const pdf = { type: "document", source: { type: "base64", media_type: "application/pdf", data: "cGRm" } };
+    const request = {
+      messages: [
+        { role: "user", content: [{ type: "text", text: "Read this" }, pdf] },
+        { role: "assistant", content: [{ type: "text", text: "Done." }] },
+        { role: "user", content: "Summarise it" },
+      ],
+    };
+    expect(toContent(request)).toEqual([
+      { type: "text", text: "<conversation>\n<user>\nRead this\n" },
+      pdf,
+      { type: "text", text: "\n</user>\n<assistant>\nDone.\n</assistant>\n<user>\nSummarise it\n</user>\n</conversation>\n\nReply as the assistant to the last message." },
+    ]);
+    expect(toPrompt(request)).toContain("Read this\n[document]\n</user>");
+    expect(hasMedia(request)).toBe(true);
+    expect(hasMedia({ messages: [{ role: "user", content: "hi" }] })).toBe(false);
+  });
+});
+
+describe("resultLine", () => {
+  it("should find the result among the streamed lines, or give back everything when there's none", () => {
+    expect(resultLine(`{"type":"assistant"}\n${result({ result: "ok" })}\n`)).toBe(result({ result: "ok" }));
+    expect(resultLine("Error: not logged in")).toBe("Error: not logged in");
   });
 });
 

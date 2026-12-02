@@ -44,6 +44,8 @@ import { AssistantStore } from "./assistant/AssistantStore";
 import { carryOutApproval } from "./assistant/approvals";
 import { registerAssistantIpc } from "./assistant/assistantIpc";
 import { RyanBot } from "./assistant/RyanBot";
+import { AttachmentStore } from "./assistant/AttachmentStore";
+import { shrinkImage } from "./assistant/shrinkImage";
 import { BOT_NAME_SETTING, readBotName } from "../shared/botName";
 import { TaskRunner } from "./assistant/TaskRunner";
 import { gateChunkFile, refPath, verdictPath } from "./recording/echoGate";
@@ -410,6 +412,7 @@ async function main(): Promise<void> {
     now: () => Date.now(),
   });
   const assistantStore = new AssistantStore(store.db);
+  const attachments = new AttachmentStore(join(app.getPath("userData"), "assistant-files"), shrinkImage);
   assistantStore.failStuckApprovals();
   /** Tells the open window a conversation (or, with 0, the task list) changed. */
   const assistantChanged = (conversationId: number) => {
@@ -445,6 +448,7 @@ async function main(): Promise<void> {
         text,
       ),
     onChange: assistantChanged,
+    attachments,
     name: botName,
     now: () => Date.now(),
   });
@@ -454,6 +458,8 @@ async function main(): Promise<void> {
     onTasksChanged: () => assistantChanged(0),
     runDueTasks: () => void tasks.checkNow(),
     settings: store,
+    attachments,
+    openPath: (path) => shell.openPath(path),
     onNameChanged: (name) => {
       for (const window of BrowserWindow.getAllWindows()) {
         window.webContents.send(IPC.botNameChanged, name);

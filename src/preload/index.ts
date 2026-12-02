@@ -75,7 +75,7 @@ const api: TimeCenterApi = {
   forgetVoice: (voiceId) => ipcRenderer.invoke(IPC.forgetVoice, voiceId),
   listAssistantConversations: () => ipcRenderer.invoke(IPC.listAssistantConversations),
   getAssistantThread: (conversationId) => ipcRenderer.invoke(IPC.getAssistantThread, conversationId),
-  sendAssistantMessage: (conversationId, text) => ipcRenderer.invoke(IPC.sendAssistantMessage, conversationId, text),
+  sendAssistantMessage: (conversationId, text, files) => ipcRenderer.invoke(IPC.sendAssistantMessage, conversationId, text, files ?? []),
   deleteAssistantConversation: (conversationId) => ipcRenderer.invoke(IPC.deleteAssistantConversation, conversationId),
   undoAssistantStep: (messageId, index) => ipcRenderer.invoke(IPC.undoAssistantStep, messageId, index),
   approveAssistantCard: (approvalId, text) => ipcRenderer.invoke(IPC.approveAssistantCard, approvalId, text),
@@ -94,6 +94,8 @@ const api: TimeCenterApi = {
     };
   },
   getBotName: () => ipcRenderer.invoke(IPC.getBotName),
+  getAssistantAttachment: (file) => ipcRenderer.invoke(IPC.getAssistantAttachment, file),
+  openAssistantAttachment: (file) => ipcRenderer.invoke(IPC.openAssistantAttachment, file),
   setBotName: (name) => ipcRenderer.invoke(IPC.setBotName, name),
   onBotNameChanged: (callback) => {
     /** Passes on the name only, not Electron's event. */

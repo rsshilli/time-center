@@ -187,6 +187,22 @@ button:disabled {
   color: var(--text);
 }
 
+/* Every section on the Settings tab is spaced the same; the sections set no outside margins of their own. */
+.settings-screen {
+  display: flex;
+  flex-direction: column;
+  gap: 48px;
+  padding-top: 14px;
+}
+
+.settings-screen > section {
+  margin: 0;
+}
+
+.settings-screen > section > :last-child {
+  margin-bottom: 0;
+}
+
 .backup-status {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -1037,10 +1053,6 @@ button.link.total-name {
   border-color: var(--accent, #2f6fdf);
 }
 
-.voice-settings {
-  margin-bottom: 28px;
-}
-
 .voice-list {
   list-style: none;
   padding: 0;
@@ -1282,10 +1294,6 @@ button.action-add {
 
 /* Category rules */
 
-.rules {
-  margin-top: 32px;
-}
-
 .rule {
   display: grid;
   grid-template-columns: 190px 1fr auto 1fr auto;
@@ -1331,10 +1339,6 @@ button.action-add {
 
 /* Ignored apps */
 
-.ignored-apps {
-  margin-top: 32px;
-}
-
 .ignored-app {
   display: grid;
   grid-template-columns: 1fr auto;
@@ -1361,16 +1365,8 @@ button.action-add {
   margin-top: 14px;
 }
 
-.meeting-type-settings {
-  margin-bottom: 32px;
-}
-
 .meeting-type-settings .actions {
   margin-top: 14px;
-}
-
-.jira-settings {
-  margin-bottom: 32px;
 }
 
 .calendar-settings h2 {
@@ -2665,6 +2661,137 @@ button.sprint-status.doing {
 
 .ryanbot-composer:focus-within {
   border-color: var(--accent);
+}
+
+.ryanbot-composer {
+  flex-wrap: wrap;
+}
+
+.ryanbot-main.dragging .ryanbot-composer {
+  border: 2px dashed var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+}
+
+.ryanbot-attach {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  font-size: 17px;
+  cursor: pointer;
+  opacity: 0.75;
+}
+
+.ryanbot-attach:hover:not(:disabled) {
+  opacity: 1;
+  background: var(--line);
+}
+
+/* Files waiting to be sent, on their own row above the text. */
+.ryanbot-chips {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 2px;
+  padding: 0;
+  list-style: none;
+}
+
+.ryanbot-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  padding: 3px 4px 3px 3px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 12px;
+}
+
+.ryanbot-chip img {
+  width: 36px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 5px;
+}
+
+.ryanbot-chip-icon {
+  font-size: 18px;
+  padding: 0 2px;
+}
+
+.ryanbot-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ryanbot-chip-remove {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+
+.ryanbot-chip-remove:hover {
+  color: var(--text);
+}
+
+/* Files sent with one of your messages, inside its bubble. */
+.ryanbot-sent-files {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.ryanbot-sent-files:last-child {
+  margin-bottom: 0;
+}
+
+.ryanbot-sent-picture,
+.ryanbot-sent-file {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: zoom-in;
+}
+
+.ryanbot-sent-picture img {
+  display: block;
+  max-width: 240px;
+  max-height: 180px;
+  border-radius: 8px;
+}
+
+.ryanbot-sent-file {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 240px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 18%);
+  cursor: pointer;
+}
+
+.ryanbot-thumb-wait {
+  display: block;
+  width: 120px;
+  height: 80px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 18%);
 }
 
 .ryanbot-composer textarea {

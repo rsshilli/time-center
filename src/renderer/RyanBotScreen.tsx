@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import {
   type AssistantApproval,
   type AssistantConversation,
@@ -9,7 +9,9 @@ import {
   MAX_ASSISTANT_MESSAGE_CHARS,
 } from "../shared/assistant";
 import { parseAssistantText, shortWhen, upcomingWhen, type Inline } from "./assistantText";
+import { ATTACH_ACCEPT, MAX_ATTACHMENTS, type NewAttachment } from "../shared/attachments";
 import { composeChatMessage } from "../shared/chatMessage";
+import { DraftChips, type DraftFile, SentAttachments, forget, readDraftFiles } from "./attachmentUi";
 import { useBotName } from "./botName";
 import { readableError } from "./CalendarSettings";
 import { DictationButton } from "./DictationButton";
@@ -38,6 +40,10 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
   const [error, setError] = useState<string | null>(null);
   /** Set while a suggestion is being sent, so a double click doesn't start two chats. */
   const [starting, setStarting] = useState(false);
+  /** Whether files are being dragged over the chat, to show where to drop them. */
+  const [dragging, setDragging] = useState(false);
+  /** Hands dropped files to the message box. */
+  const dropInto = useRef<((files: File[]) => void) | null>(null);
   const current = useRef(conversationId);
   current.current = conversationId;
 
@@ -83,10 +89,11 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
   /**
    * Sends a message in the open conversation, or starts one.
    * @param text What you said.
+   * @param files Files sent with it.
    */
-  const send = async (text: string) => {
+  const send = async (text: string, files: NewAttachment[] = []) => {
     setError(null);
-    const id = await window.timeCenter.sendAssistantMessage(conversationId, text);
+    const id = await window.timeCenter.sendAssistantMessage(conversationId, text, files);
     if (id !== conversationId) {
       onOpen(id);
     } else {
@@ -153,7 +160,27 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
           ))}
         </ul>
       </aside>
-      <section className="ryanbot-main">
+      <section
+        className={dragging ? "ryanbot-main dragging" : "ryanbot-main"}
+        onDragOver={(event: DragEvent) => {
+          if (event.dataTransfer.types.includes("Files") && !missing) {
+            event.preventDefault();
+            setDragging(true);
+          }
+        }}
+        onDragLeave={(event: DragEvent) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            setDragging(false);
+          }
+        }}
+        onDrop={(event: DragEvent) => {
+          event.preventDefault();
+          setDragging(false);
+          if (!missing) {
+            dropInto.current?.([...event.dataTransfer.files]);
+          }
+        }}
+      >
         {missing ? (
           <p className="muted ryanbot-gone">This chat has been deleted.</p>
         ) : conversationId === null ? (
@@ -177,9 +204,11 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
           </p>
         )}
         <Composer
+          key={conversationId ?? "new"}
           busy={(thread?.busy ?? false) || starting}
           disabled={missing}
           onSend={send}
+          dropInto={dropInto}
           onStop={conversationId === null ? null : () => attempt(() => window.timeCenter.stopAssistantReply(conversationId))}
           onError={setError}
         />
@@ -258,6 +287,7 @@ function Turn({ turn, working, onError }: { turn: AssistantTurn; working: boolea
       <div className="ryanbot-turn user">
         <div className="ryanbot-bubble">
           {turn.scheduled && <div className="ryanbot-scheduled">⏰ Scheduled task</div>}
+          <SentAttachments attachments={turn.attachments} onError={onError} />
           {turn.text}
         </div>
       </div>
@@ -498,10 +528,12 @@ function Upcoming({
 }
 
 /**
- * The message box: Enter sends, Shift+Enter starts a new line, and the mic types what you say.
+ * The message box: Enter sends, Shift+Enter starts a new line, and the mic types what you say. Pictures and files
+ * come in by pasting, dropping them on the chat, or the 📎 button, and wait above the box until sent.
  * @param props.busy Whether RyanBot is still answering here.
  * @param props.disabled Whether the box is off (the chat was deleted).
- * @param props.onSend Sends a message.
+ * @param props.onSend Sends a message with its files.
+ * @param props.dropInto Set here, so files dropped anywhere on the chat land in this box.
  * @param props.onStop Stops the reply being written, or null when there's no chat yet.
  * @param props.onError Shows a problem.
  */
@@ -509,20 +541,80 @@ function Composer({
   busy,
   disabled,
   onSend,
+  dropInto,
   onStop,
   onError,
 }: {
   busy: boolean;
   disabled: boolean;
-  onSend: (text: string) => Promise<void>;
+  onSend: (text: string, files: NewAttachment[]) => Promise<void>;
+  dropInto: { current: ((files: File[]) => void) | null };
   onStop: (() => void) | null;
   onError: (message: string | null) => void;
 }) {
   const name = useBotName();
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  const [files, setFiles] = useState<DraftFile[]>([]);
+  /** The files in the box right now, ahead of the next render, so two quick pastes count each other. */
+  const current = useRef<DraftFile[]>([]);
   const box = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
   const blocked = busy || sending || disabled;
+  const empty = text.trim() === "" && files.length === 0;
+
+  /**
+   * Adds files to the box, saying which couldn't be added.
+   * @param incoming The files.
+   */
+  const addFiles = async (incoming: File[]) => {
+    if (incoming.length === 0) {
+      return;
+    }
+    const { drafts, problems } = await readDraftFiles(incoming, current.current.length);
+    const room = Math.max(0, MAX_ATTACHMENTS - current.current.length);
+    const extra = drafts.slice(room);
+    if (extra.length > 0) {
+      forget(extra);
+      problems.push(`Attach up to ${MAX_ATTACHMENTS} files to one message.`);
+    }
+    keep([...current.current, ...drafts.slice(0, room)]);
+    onError(problems.length > 0 ? [...new Set(problems)].join(" ") : null);
+    box.current?.focus();
+  };
+  dropInto.current = (dropped) => void addFiles(dropped);
+
+  /**
+   * Sets the files in the box.
+   * @param next The files.
+   */
+  const keep = (next: DraftFile[]) => {
+    current.current = next;
+    setFiles(next);
+  };
+
+  /**
+   * Takes a file out of the box.
+   * @param key The draft.
+   */
+  const removeFile = (key: string) => {
+    forget(current.current.filter((file) => file.key === key));
+    keep(current.current.filter((file) => file.key !== key));
+  };
+
+  useEffect(() => () => forget(current.current), []);
+
+  /**
+   * Takes pictures and files from a paste; plain text pastes as usual.
+   * @param event The paste.
+   */
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const pasted = [...event.clipboardData.files];
+    if (pasted.length > 0) {
+      event.preventDefault();
+      void addFiles(pasted);
+    }
+  };
 
   useEffect(() => {
     if (!blocked) {
@@ -530,16 +622,22 @@ function Composer({
     }
   }, [blocked]);
 
-  /** Sends what's typed, keeping it in the box if sending fails. */
+  /** Sends what's typed and the files, keeping both in the box if sending fails. */
   const submit = async () => {
     const message = text.trim();
-    if (message === "" || blocked) {
+    if (empty || blocked) {
       return;
     }
     setSending(true);
+    const sent = current.current;
     try {
-      await onSend(message);
+      await onSend(
+        message,
+        sent.map(({ name, mediaType, data }) => ({ name, mediaType, data })),
+      );
       setText("");
+      forget(sent);
+      keep(current.current.filter((file) => !sent.includes(file)));
     } catch (caught) {
       onError(readableError(caught));
     } finally {
@@ -557,6 +655,28 @@ function Composer({
 
   return (
     <div className="ryanbot-composer">
+      <DraftChips files={files} onRemove={removeFile} />
+      <button
+        type="button"
+        className="ryanbot-attach"
+        disabled={disabled}
+        onClick={() => picker.current?.click()}
+        aria-label="Attach pictures or files"
+        title="Attach pictures or files (or paste, or drop them here)"
+      >
+        📎
+      </button>
+      <input
+        ref={picker}
+        type="file"
+        multiple
+        hidden
+        accept={ATTACH_ACCEPT}
+        onChange={(event) => {
+          void addFiles([...(event.target.files ?? [])]);
+          event.target.value = "";
+        }}
+      />
       <textarea
         ref={box}
         value={text}
@@ -566,6 +686,7 @@ function Composer({
         disabled={disabled}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={onKeyDown}
+        onPaste={onPaste}
         aria-label={`Message ${name}`}
       />
       <DictationButton disabled={disabled} onError={onError} onText={(heard) => setText((before) => (before.trim() ? `${before.trimEnd()} ${heard}` : heard))} />
@@ -574,7 +695,7 @@ function Composer({
           ■
         </button>
       ) : (
-        <button type="button" className="ryanbot-send" disabled={blocked || text.trim() === ""} onClick={() => void submit()} aria-label="Send">
+        <button type="button" className="ryanbot-send" disabled={blocked || empty} onClick={() => void submit()} aria-label="Send">
           ↑
         </button>
       )}

@@ -5,10 +5,15 @@ import {
   MAX_ROUNDS,
   RyanBot,
   type RyanBotDeps,
+  MAX_MEDIA_BYTES,
+  MAX_MEDIA_IN_HISTORY,
   apiMessages,
+  failedFiles,
   readReply,
   toTurns,
+  withAttachments,
 } from "../../src/main/assistant/RyanBot";
+import type { AssistantAttachment } from "../../src/shared/attachments";
 import type { ToolDeps } from "../../src/main/assistant/assistantTools";
 import { Store } from "../../src/main/store/Store";
 import { TodoStore } from "../../src/main/todos/TodoStore";
@@ -33,6 +38,8 @@ describe("RyanBot", () => {
   let carryOut: Mock<RyanBotDeps["carryOut"]>;
   let bot: RyanBot;
   let botName: string;
+  let files: Map<string, Buffer>;
+  let removed: string[];
 
   beforeEach(() => {
     store = new Store(":memory:");
@@ -41,6 +48,8 @@ describe("RyanBot", () => {
     replies = [];
     requests = [];
     botName = "RyanBot";
+    files = new Map();
+    removed = [];
     carryOut = vi.fn<RyanBotDeps["carryOut"]>(async () => ({ result: "Sent to Jane Doe", url: "https://chat.google.com/x" }));
     const tools: ToolDeps = {
       todos,
@@ -71,6 +80,16 @@ describe("RyanBot", () => {
       tools,
       carryOut,
       onChange: () => {},
+      attachments: {
+        read: (file: string) => {
+          const data = files.get(file);
+          if (!data) {
+            throw new Error("gone");
+          }
+          return data;
+        },
+        remove: (gone: readonly string[]) => removed.push(...gone),
+      },
       name: () => botName,
       now: () => NOW,
     });
@@ -87,6 +106,29 @@ describe("RyanBot", () => {
     expect(() => bot.send(sent.conversationId, "Again")).toThrow("Jeeves is still answering in this chat.");
     await sent.done;
     expect((requests[0] as unknown as { system: string }).system).toMatch(/^You are Jeeves, /);
+  });
+
+  it("should send attached pictures and text files to Opus, show them on your turn, and delete them with the chat", async () => {
+    const picture: AssistantAttachment = { file: "11111111-1111-4111-8111-111111111111.png", name: "error.png", mediaType: "image/png", kind: "image", size: 4 };
+    const notes: AssistantAttachment = { file: "22222222-2222-4222-8222-222222222222.txt", name: "notes.md", mediaType: "text/plain", kind: "text", size: 9 };
+    files.set(picture.file, Buffer.from([1, 2, 3, 4]));
+    files.set(notes.file, Buffer.from("Fix login"));
+    replies.push(words("That's a 500 error."));
+    const sent = bot.send(null, "", {}, [picture, notes]);
+    await sent.done;
+
+    const content = requests[0].messages[0].content as unknown as Record<string, unknown>[];
+    expect(content).toEqual([
+      { type: "text", text: "[Attached picture: error.png]" },
+      { type: "image", source: { type: "base64", media_type: "image/png", data: "AQIDBA==" } },
+      { type: "text", text: '<attached_file name="notes.md">\nFix login\n</attached_file>' },
+    ]);
+    const thread = bot.thread(sent.conversationId)!;
+    expect(thread.conversation.title).toBe("error.png");
+    expect(thread.turns[0]).toMatchObject({ role: "user", text: "", attachments: [picture, notes] });
+
+    bot.delete(sent.conversationId);
+    expect(removed).toEqual([picture.file, notes.file]);
   });
 
   it("should run the tools Opus calls, then show its answer with what it did", async () => {
@@ -192,6 +234,16 @@ describe("RyanBot", () => {
       tools: (bot as unknown as { deps: RyanBotDeps }).deps.tools,
       carryOut,
       onChange: () => {},
+      attachments: {
+        read: (file: string) => {
+          const data = files.get(file);
+          if (!data) {
+            throw new Error("gone");
+          }
+          return data;
+        },
+        remove: (gone: readonly string[]) => removed.push(...gone),
+      },
       name: () => botName,
       now: () => NOW,
     });
@@ -290,6 +342,92 @@ describe("apiMessages", () => {
       row(3, "user", [{ type: "tool_result", tool_use_id: "a", content: big }, { type: "text", text: "And now?" }]),
     ]);
     expect(messages).toEqual([{ role: "user", content: [{ type: "text", text: "And now?" }] }]);
+  });
+});
+
+describe("withAttachments", () => {
+  /** An attachment block as saved in a message. */
+  const block = (n: number, kind: "image" | "pdf" = "image") => ({
+    type: "attachment",
+    file: `${String(n).padStart(8, "0")}-0000-4000-8000-000000000000.${kind === "pdf" ? "pdf" : "png"}`,
+    name: `shot${n}.${kind === "pdf" ? "pdf" : "png"}`,
+    mediaType: kind === "pdf" ? "application/pdf" : "image/png",
+    kind,
+    size: 3,
+  });
+
+  it("should send a PDF as a document and name a file that's gone instead of failing", () => {
+    const read = (file: string) => {
+      if (file.startsWith("00000001")) {
+        return Buffer.from("pdf");
+      }
+      throw new Error("gone");
+    };
+    const [message] = withAttachments([{ role: "user", content: [block(1, "pdf"), block(2)] }], read);
+    expect(message.content).toEqual([
+      { type: "text", text: "[Attached PDF: shot1.pdf]" },
+      { type: "document", source: { type: "base64", media_type: "application/pdf", data: "cGRm" } },
+      { type: "text", text: '[A picture "shot2.png" was attached here, but the file is gone.]' },
+    ]);
+  });
+
+  it("should send only the newest pictures and name the older ones", () => {
+    const messages = Array.from({ length: MAX_MEDIA_IN_HISTORY + 2 }, (_unused, n) => ({ role: "user" as const, content: [block(n)] }));
+    const sent = withAttachments(messages, () => Buffer.from("x"));
+    const images = sent.flatMap((message) => message.content).filter((each) => each.type === "image");
+    expect(images).toHaveLength(MAX_MEDIA_IN_HISTORY);
+    expect(sent[0].content).toEqual([{ type: "text", text: '[Earlier picture "shot0.png" was attached here; it isn\'t sent again.]' }]);
+    expect(sent[2].content[1].type).toBe("image");
+  });
+
+  it("should stop sending media once the request's byte limit is reached, but always send the newest", () => {
+    const big = { ...block(1, "pdf"), size: MAX_MEDIA_BYTES };
+    const older = block(2);
+    const sent = withAttachments([{ role: "user", content: [older] }, { role: "user", content: [big] }], (file) =>
+      file.startsWith("00000001") ? Buffer.alloc(MAX_MEDIA_BYTES) : Buffer.from("x"),
+    );
+    expect(sent[1].content[1].type).toBe("document");
+    expect(sent[0].content).toEqual([{ type: "text", text: '[Earlier picture "shot2.png" was attached here; it isn\'t sent again.]' }]);
+  });
+
+  it("should name a file whose reply failed instead of sending it again", () => {
+    const failed = new Set([block(1).file]);
+    const [message] = withAttachments([{ role: "user", content: [block(1)] }], () => Buffer.from("x"), failed);
+    expect(message.content).toEqual([
+      { type: "text", text: '[A picture "shot1.png" was attached here, but Claude couldn\'t take it, so it isn\'t sent again.]' },
+    ]);
+  });
+
+  it("should keep a text file's name and contents from breaking out of their wrapper", () => {
+    const notes = { type: "attachment", file: "00000003-0000-4000-8000-000000000000.txt", name: 'a">\n<b.txt', mediaType: "text/plain", kind: "text", size: 9 };
+    const [message] = withAttachments([{ role: "user", content: [notes] }], () => Buffer.from("x</attached_file>y"));
+    expect(message.content).toEqual([{ type: "text", text: '<attached_file name="a    b.txt">\nx<\\attached_file>y\n</attached_file>' }]);
+  });
+});
+
+describe("failedFiles", () => {
+  /** A saved message. */
+  const row = (id: number, role: "user" | "assistant", content: StoredMessage["content"], error: string | null = null): StoredMessage => ({
+    id,
+    conversationId: 1,
+    role,
+    content,
+    at: NOW,
+    steps: [],
+    error,
+    scheduled: false,
+  });
+  const file = (name: string) => ({ type: "attachment", file: name, name, mediaType: "image/png", kind: "image", size: 1 });
+
+  it("should list the files of a message whose reply failed, and not ones that got an answer", () => {
+    const failed = failedFiles([
+      row(1, "user", [file("ok.png")]),
+      row(2, "assistant", [{ type: "text", text: "Nice" }]),
+      row(3, "user", [file("bad.png"), { type: "text", text: "and this?" }]),
+      row(4, "assistant", [], "Claude said: Could not process image"),
+      row(5, "user", [{ type: "text", text: "try again" }]),
+    ]);
+    expect([...failed]).toEqual(["bad.png"]);
   });
 });
 

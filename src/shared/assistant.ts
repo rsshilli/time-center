@@ -1,3 +1,5 @@
+import type { AssistantAttachment } from "./attachments";
+
 /** The longest message you can send RyanBot, in characters. */
 export const MAX_ASSISTANT_MESSAGE_CHARS = 8_000;
 
@@ -66,6 +68,8 @@ export interface AssistantTurn {
   error: string | null;
   /** Whether a recurring task sent it rather than you. */
   scheduled: boolean;
+  /** Files you attached to the message; always empty on a reply. */
+  attachments: AssistantAttachment[];
 }
 
 /** A conversation with everything said in it. */
