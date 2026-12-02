@@ -4,6 +4,7 @@ import { readFile, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
+  BrowserWindow,
   Notification,
   app,
   desktopCapturer,
@@ -20,7 +21,7 @@ import { readJoinMode, registerCalendarIpc } from "./calendar/calendarIpc";
 import { GoogleAuth, builtInGoogleClient } from "./calendar/GoogleAuth";
 import { JoinScheduler, type Notice } from "./calendar/JoinScheduler";
 import { MeetingJoiner, openInChrome } from "./calendar/MeetingJoiner";
-import { BEDROCK_OPUS_MODEL, BEDROCK_SONNET_MODEL, BedrockHaiku } from "./calendar/BedrockHaiku";
+import { ClaudeCode } from "./calendar/ClaudeCode";
 import { chatAction, draftChat, findChatPeople, listChatTickets, sendChat } from "./todos/chatHandoff";
 import { GoogleChat, readChatLogin } from "./todos/googleChat";
 import { MeetingTyper } from "./calendar/MeetingTyper";
@@ -38,7 +39,13 @@ import { parseRules } from "./activity/classify";
 import { buildRangeReport } from "./activity/rangeReport";
 import { AppLog } from "./appLog";
 import { RULES_SETTING, registerIpcHandlers } from "./ipcHandlers";
-import { buildWorkLog } from "./recording/workLog";
+import { buildWorkLog, type WorkPeriod } from "./recording/workLog";
+import { AssistantStore } from "./assistant/AssistantStore";
+import { carryOutApproval } from "./assistant/approvals";
+import { registerAssistantIpc } from "./assistant/assistantIpc";
+import { RyanBot } from "./assistant/RyanBot";
+import { BOT_NAME_SETTING, readBotName } from "../shared/botName";
+import { TaskRunner } from "./assistant/TaskRunner";
 import { gateChunkFile, refPath, verdictPath } from "./recording/echoGate";
 import { Permissions, readAutomationStatus, runAppleScript } from "./permissions/Permissions";
 import { RecordingController } from "./recording/RecordingController";
@@ -73,8 +80,16 @@ import { handleScreenshotScheme, registerScreenshotScheme } from "./screenshots/
 import { enableStartAtLoginOnce } from "./startAtLogin";
 import { SecretStore } from "./store/SecretStore";
 import { Store } from "./store/Store";
-import { CLAUDE_DESKTOP, type HandoffDependencies, callContext, handoffActions, prepareQbdcodeHandoff, sendToQbdcode } from "./todos/handoff";
-import type { Todo } from "../shared/ipc";
+import {
+  CLAUDE_DESKTOP,
+  type HandoffDependencies,
+  callContext,
+  handoffActions,
+  prepareQbdcodeHandoff,
+  sendToQbdcode,
+  startJiraDraft,
+} from "./todos/handoff";
+import { type CallQuestionRequest, IPC, type Todo } from "../shared/ipc";
 import {
   listMyRecentTickets,
   listMySprintTickets,
@@ -87,6 +102,8 @@ import {
   startTickets,
 } from "./todos/jira";
 import { ticketHandoff } from "./todos/ticketHandoff";
+import { reminderText } from "../shared/reminders";
+import { ReminderWatch, remindAction } from "./todos/reminderWatch";
 import { registerTodoIpc } from "./todos/todoIpc";
 import { TodoStore } from "./todos/TodoStore";
 import { TrayController } from "./TrayController";
@@ -132,7 +149,10 @@ async function main(): Promise<void> {
   const ignoredApps = () => parseIgnoredApps(store.getSetting(IGNORED_APPS_SETTING));
   const recordings = new RecordingStore(store.db);
   const callQuestions = new CallQuestionStore(store.db);
-  const sonnet = new BedrockHaiku(undefined, BEDROCK_SONNET_MODEL);
+  // Every AI feature runs on your claude.ai subscription through Claude Code (see ClaudeCode.ts), not AWS Bedrock.
+  const haiku = new ClaudeCode("haiku");
+  const sonnet = new ClaudeCode("sonnet");
+  const opus = new ClaudeCode("opus");
   const actionItems = new ActionItemStore(store.db);
   const speakerStore = new SpeakerStore(store.db);
   const actionItemFinder = new ActionItemFinder({
@@ -208,7 +228,10 @@ async function main(): Promise<void> {
   );
   const backupState = { lastError: null as string | null };
   const calendar = createCalendar(store, () => tray.refresh());
+  /** The assistant's name, from Settings. */
+  const botName = () => readBotName(store.getSetting(BOT_NAME_SETTING));
   const tray = new TrayController({
+    botName,
     backupService,
     windows,
     onBackupNow: () => scheduler.runNow(),
@@ -260,6 +283,36 @@ async function main(): Promise<void> {
     now: () => Date.now(),
   });
   registerSpeakerIpc({ service: speakers, store: speakerStore });
+  /** Your tracked time, window titles, TODOs and Jira tickets over a stretch, for Sonnet and RyanBot. */
+  const workLog = (period: WorkPeriod) =>
+    buildWorkLog(
+      {
+        range: (from, to) =>
+          buildRangeReport(activity, parseRules(store.getSetting(RULES_SETTING)), from, to, (start, end) =>
+            calendar.store.listTypedEvents(start, end),
+          ),
+        segments: (from, to) => activity.listSegments(from, to),
+        todos: () => new TodoStore(store.db).listTodos(),
+        tickets: (from, to) => listMyTicketActivity(jira, from, to),
+      },
+      period,
+    );
+  /** Asks Sonnet about your calls, from the Recordings tab or for RyanBot. */
+  const askCalls = (request: CallQuestionRequest) =>
+    askAboutCalls(
+      {
+        recordings,
+        questions: callQuestions,
+        listMeetings: (from, to) => calendar.store.listTypedEvents(from, to),
+        listWindows: (from, to) => activity.listSegments(from, to),
+        claude: sonnet,
+        haiku,
+        workLog,
+        speakers: (id) => callSpeakers(speakerStore, id),
+        now: () => Date.now(),
+      },
+      request,
+    );
   registerRecordingIpc({
     store: recordings,
     transcriber,
@@ -274,33 +327,7 @@ async function main(): Promise<void> {
       }
     },
     countUnread: countUnreadChunks,
-    ask: (request) =>
-      askAboutCalls(
-        {
-          recordings,
-          questions: callQuestions,
-          listMeetings: (from, to) => calendar.store.listTypedEvents(from, to),
-          listWindows: (from, to) => activity.listSegments(from, to),
-          claude: sonnet,
-          haiku: new BedrockHaiku(),
-          workLog: (period) =>
-            buildWorkLog(
-              {
-                range: (from, to) =>
-                  buildRangeReport(activity, parseRules(store.getSetting(RULES_SETTING)), from, to, (start, end) =>
-                    calendar.store.listTypedEvents(start, end),
-                  ),
-                segments: (from, to) => activity.listSegments(from, to),
-                todos: () => new TodoStore(store.db).listTodos(),
-                tickets: (from, to) => listMyTicketActivity(jira, from, to),
-              },
-              period,
-            ),
-          speakers: (id) => callSpeakers(speakerStore, id),
-          now: () => Date.now(),
-        },
-        request,
-      ),
+    ask: (request) => askCalls(request),
     listQuestions: () => callQuestions.listQuestions(QUESTIONS_SHOWN),
     dictate: async (wav) => {
       const { whisper, model } = await prepareWhisper(join(app.getPath("userData"), "models"), false);
@@ -309,7 +336,7 @@ async function main(): Promise<void> {
     actionItems,
     scanActionItems: (recordingId) => actionItemFinder.scan(recordingId),
     catchUp: (recordingId, minutes) =>
-      catchUp({ recordings, haiku: new BedrockHaiku(), speakers: (id) => callSpeakers(speakerStore, id), now: () => Date.now() }, recordingId, minutes),
+      catchUp({ recordings, haiku, speakers: (id) => callSpeakers(speakerStore, id), now: () => Date.now() }, recordingId, minutes),
     dismissed: new DismissedSuggestions(store.db),
     now: () => Date.now(),
   });
@@ -333,7 +360,7 @@ async function main(): Promise<void> {
   };
   const chatHandoff = {
     chat: new GoogleChat({ readLogin: () => readChatLogin(homedir()), fetch, now: () => Date.now() }),
-    model: new BedrockHaiku(undefined, BEDROCK_OPUS_MODEL),
+    model: opus,
     settings: store,
     context: (todo: Todo) => ["The TODO, from Ryan's Time Center list:", "", todo.markdown, ...callContext(todo, handoff)].join("\n"),
     jira: {
@@ -344,9 +371,20 @@ async function main(): Promise<void> {
       },
     },
   };
+  const todoStore = new TodoStore(store.db);
+  // Shown notices are kept (so their click still opens the TODO tab) until clicked, closed, or the app quits:
+  // macOS may never report "closed" for one that moved into Notification Center. A handful a day at most.
+  const reminderNotices = new Set<Notification>();
+  const reminders = new ReminderWatch({
+    store: todoStore,
+    notify: (todo) => showTodoReminder(todo, reminderNotices, () => windows.show("todos")),
+    log: (message) => appLog.write("todos", message),
+    now: () => Date.now(),
+  });
+  reminders.start();
   registerTodoIpc({
-    store: new TodoStore(store.db),
-    actions: () => [...handoffActions(handoff), chatAction(chatHandoff)],
+    store: todoStore,
+    actions: () => [...handoffActions(handoff), chatAction(chatHandoff), remindAction()],
     chat: {
       tickets: (todo) => listChatTickets(chatHandoff, todo),
       draft: (todo, ask) => draftChat(chatHandoff, todo, ask),
@@ -368,8 +406,72 @@ async function main(): Promise<void> {
       coworkInstalled: () => existsSync(CLAUDE_DESKTOP),
       now: () => Date.now(),
     }),
+    bringBackDue: () => void reminders.checkNow(),
     now: () => Date.now(),
   });
+  const assistantStore = new AssistantStore(store.db);
+  assistantStore.failStuckApprovals();
+  /** Tells the open window a conversation (or, with 0, the task list) changed. */
+  const assistantChanged = (conversationId: number) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      window.webContents.send(IPC.assistantChanged, conversationId);
+    }
+  };
+  const ryanBot = new RyanBot({
+    store: assistantStore,
+    model: opus,
+    tools: {
+      todos: todoStore,
+      tasks: assistantStore,
+      workLog: (period) => workLog(period),
+      askCalls: (request) => askCalls(request),
+      meetings: (from, to) => calendar.store.listTypedEvents(from, to),
+      sprintTickets: () => listMySprintTickets(jira),
+      ticketMoves: (key) => listTicketMoves(jira, key),
+      findChat: (query) => findChatPeople(chatHandoff, query),
+      chatUnavailable: () => chatHandoff.chat.unavailable(),
+      now: () => Date.now(),
+    },
+    carryOut: (approval, text) =>
+      carryOutApproval(
+        {
+          sendChat: (destinationId, body, firstTime) => sendChat(chatHandoff, destinationId, body, firstTime),
+          moveTicket: (key, moveId) => moveTicket(jira, key, moveId),
+          draftJira: (todo) => startJiraDraft(handoff, todo),
+          todos: todoStore,
+          now: () => Date.now(),
+        },
+        approval,
+        text,
+      ),
+    onChange: assistantChanged,
+    name: botName,
+    now: () => Date.now(),
+  });
+  registerAssistantIpc({
+    bot: ryanBot,
+    store: assistantStore,
+    onTasksChanged: () => assistantChanged(0),
+    runDueTasks: () => void tasks.checkNow(),
+    settings: store,
+    onNameChanged: (name) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        window.webContents.send(IPC.botNameChanged, name);
+      }
+      tray.refresh();
+    },
+    now: () => Date.now(),
+  });
+  const taskNotices = new Set<Notification>();
+  const tasks = new TaskRunner({
+    store: assistantStore,
+    bot: ryanBot,
+    notify: (task, conversationId, text, failed, waiting) =>
+      showTaskAnswer(botName(), task.title, text, failed, waiting, taskNotices, () => windows.show("ryanbot", String(conversationId))),
+    log: (message) => appLog.write("ryanbot", message),
+    now: () => Date.now(),
+  });
+  tasks.start();
   handleScreenshotScheme(activity);
   tray.create();
   recoverRecordings(recordings, transcriber, nameAudio).catch((error: unknown) => {
@@ -428,6 +530,8 @@ async function main(): Promise<void> {
     recorder.stop();
     transcriber.stop();
     scheduler.stop();
+    reminders.stop();
+    tasks.stop();
     if (scheduler.isRunning()) {
       // Closing the database under a running backup would leave it half-recorded, so wait for it.
       event.preventDefault();
@@ -562,7 +666,7 @@ function createCalendar(store: Store, onChange: () => void) {
   });
   const typer = new MeetingTyper({
     calendar: calendarStore,
-    haiku: new BedrockHaiku(),
+    haiku: new ClaudeCode("haiku"),
     ownEmail: () => sync.account(),
     now: () => Date.now(),
   });
@@ -621,6 +725,49 @@ function showJoinReminder(event: CalendarEvent, onJoin: () => void): Notice {
 }
 
 /**
+ * Shows the Mac notification that a TODO's "Remind me later" time has come; clicking it opens the TODO tab.
+ * @param todo The item, now back on the list.
+ * @param live The notices still showing, which keeps each one's click working until it's gone.
+ * @param onOpen Opens the TODO tab.
+ */
+function showTodoReminder(todo: Todo, live: Set<Notification>, onOpen: () => void): void {
+  const notice = new Notification({ title: `Reminder (${todo.section === "personal" ? "Personal" : "Work"} TODO)`, body: reminderText(todo.markdown) });
+  live.add(notice);
+  notice.on("click", () => {
+    live.delete(notice);
+    onOpen();
+  });
+  notice.on("close", () => live.delete(notice));
+  notice.show();
+}
+
+/**
+ * Shows a scheduled task's answer as a notification; clicking it opens the task's conversation.
+ * @param name The assistant's name, from Settings.
+ * @param title The task's title.
+ * @param text The assistant's answer, or why it failed.
+ * @param failed Whether it failed.
+ * @param waiting How many of its cards wait for your OK.
+ * @param live The notices still showing, which keeps each one's click working until it's gone.
+ * @param onOpen Opens the conversation.
+ */
+function showTaskAnswer(name: string, title: string, text: string, failed: boolean, waiting: number, live: Set<Notification>, onOpen: () => void): void {
+  const body = text.replace(/\*\*/g, "").replace(/\s+/g, " ").trim();
+  const needs = waiting > 0 ? ` · ${waiting === 1 ? "1 thing needs" : `${waiting} things need`} your OK` : "";
+  const notice = new Notification({
+    title: failed ? `${name} couldn't do "${title}"` : `${name}: ${title}${needs}`,
+    body: body.length > 240 ? `${body.slice(0, 239)}…` : body || "Done.",
+  });
+  live.add(notice);
+  notice.on("click", () => {
+    live.delete(notice);
+    onOpen();
+  });
+  notice.on("close", () => live.delete(notice));
+  notice.show();
+}
+
+/**
  * Tells the user a meeting couldn't be opened.
  * @param message What went wrong.
  */
@@ -665,12 +812,15 @@ function createPermissions(store: Store): Permissions {
 }
 
 /**
- * Picks the screen a second launch asked for with `--open=recordings`, `--open=todos`, `--open=permissions`
- * or `--open=settings`; the dashboard otherwise.
+ * Picks the screen a second launch asked for with `--open=dashboard`, `--open=recordings`, `--open=todos`,
+ * `--open=permissions` or `--open=settings`; RyanBot, the first tab, otherwise.
  * @param argv The second instance's command line.
  * @returns The screen to show.
  */
 function screenFromArgs(argv: string[]): Screen {
+  if (argv.includes("--open=dashboard")) {
+    return "dashboard";
+  }
   if (argv.includes("--open=recordings")) {
     return "recordings";
   }
@@ -680,7 +830,7 @@ function screenFromArgs(argv: string[]): Screen {
   if (argv.includes("--open=permissions")) {
     return "permissions";
   }
-  return argv.includes("--open=settings") ? "settings" : "dashboard";
+  return argv.includes("--open=settings") ? "settings" : "ryanbot";
 }
 
 /**

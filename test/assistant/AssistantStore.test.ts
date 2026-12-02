@@ -1,0 +1,122 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { AssistantStore } from "../../src/main/assistant/AssistantStore";
+import { Store } from "../../src/main/store/Store";
+import type { TaskSchedule } from "../../src/shared/assistant";
+
+const NOW = new Date(2026, 11, 1, 9).getTime();
+const MIN = 60_000;
+const DAILY: TaskSchedule = { kind: "daily", time: "17:00", weekday: null, date: null };
+
+describe("AssistantStore", () => {
+  let store: Store;
+  let assistant: AssistantStore;
+
+  beforeEach(() => {
+    store = new Store(":memory:");
+    assistant = new AssistantStore(store.db);
+  });
+
+  afterEach(() => {
+    store.close();
+  });
+
+  it("should list conversations most recently used first", () => {
+    const first = assistant.createConversation("First", NOW);
+    const second = assistant.createConversation("Second", NOW + MIN);
+    assistant.addMessage(first, "user", [{ type: "text", text: "hi" }], NOW + 2 * MIN);
+
+    expect(assistant.listConversations(10).map((conversation) => conversation.id)).toEqual([first, second]);
+    expect(assistant.getConversation(first)?.updatedAt).toBe(NOW + 2 * MIN);
+  });
+
+  it("should keep a message's content blocks, steps and error", () => {
+    const id = assistant.createConversation("Chat", NOW);
+    const content = [{ type: "tool_use", id: "t1", name: "add_todo", input: { text: "Call Jane" } }];
+    const steps = [{ label: "Added a TODO", undo: { kind: "delete-todo" as const, id: 4 }, undone: false }];
+    const messageId = assistant.addMessage(id, "assistant", content, NOW, { steps, error: "Bedrock said: no", scheduled: true });
+
+    expect(assistant.getMessage(messageId)).toEqual({
+      id: messageId,
+      conversationId: id,
+      role: "assistant",
+      content,
+      at: NOW,
+      steps,
+      error: "Bedrock said: no",
+      scheduled: true,
+    });
+  });
+
+  it("should delete a conversation with its messages and approvals, and unhook its task", () => {
+    const id = assistant.createConversation("Chat", NOW);
+    const messageId = assistant.addMessage(id, "assistant", [], NOW);
+    assistant.addApproval(id, messageId, { kind: "chat", title: "Send", text: "Hi", payload: {} });
+    const taskId = assistant.addTask({ title: "Daily", prompt: "Sum up", schedule: DAILY }, NOW + MIN, NOW);
+    assistant.recordRun(taskId, NOW, NOW + MIN, id);
+
+    assistant.deleteConversation(id);
+
+    expect(assistant.getConversation(id)).toBeNull();
+    expect(assistant.listMessages(id)).toEqual([]);
+    expect(assistant.listApprovals(id)).toEqual([]);
+    expect(assistant.getTask(taskId)?.conversationId).toBeNull();
+  });
+
+  it("should carry out an approval once even when Approve is pressed twice", () => {
+    const id = assistant.createConversation("Chat", NOW);
+    const approvalId = assistant.addApproval(id, 1, { kind: "chat", title: "Send", text: "Hi", payload: { to: "x" } });
+
+    expect(assistant.claimApproval(approvalId)).toBe(true);
+    expect(assistant.claimApproval(approvalId)).toBe(false);
+    expect(assistant.getApproval(approvalId)?.state).toBe("sending");
+    expect(assistant.settleApproval(approvalId, "done", "Sent", "https://chat", "Hi there")).toBe(true);
+    expect(assistant.settleApproval(approvalId, "declined", null, null)).toBe(false);
+    expect(assistant.getApproval(approvalId)).toMatchObject({ state: "done", result: "Sent", url: "https://chat", text: "Hi there" });
+  });
+
+  it("should fail a card the app closed while sending, so it can't be approved again", () => {
+    const id = assistant.createConversation("Chat", NOW);
+    const approvalId = assistant.addApproval(id, 1, { kind: "chat", title: "Send", text: "Hi", payload: {} });
+    assistant.claimApproval(approvalId);
+
+    assistant.failStuckApprovals();
+
+    expect(assistant.getApproval(approvalId)?.state).toBe("failed");
+    expect(assistant.claimApproval(approvalId)).toBe(false);
+  });
+
+  it("should report each settled approval to RyanBot once", () => {
+    const id = assistant.createConversation("Chat", NOW);
+    const waiting = assistant.addApproval(id, 1, { kind: "chat", title: "A", text: null, payload: {} });
+    const settled = assistant.addApproval(id, 1, { kind: "chat", title: "B", text: null, payload: {} });
+    assistant.settleApproval(settled, "declined", null, null);
+
+    expect(assistant.unreportedApprovals(id).map((approval) => approval.id)).toEqual([settled]);
+    assistant.markReported([settled]);
+    expect(assistant.unreportedApprovals(id)).toEqual([]);
+    expect(assistant.getApproval(waiting)?.state).toBe("waiting");
+  });
+
+  it("should list only unpaused tasks that are due", () => {
+    const due = assistant.addTask({ title: "Due", prompt: "a", schedule: DAILY }, NOW - MIN, NOW);
+    const later = assistant.addTask({ title: "Later", prompt: "b", schedule: DAILY }, NOW + MIN, NOW);
+    const paused = assistant.addTask({ title: "Paused", prompt: "c", schedule: DAILY }, NOW - MIN, NOW);
+    assistant.setPaused(paused, true, null);
+
+    expect(assistant.dueTasks(NOW).map((task) => task.id)).toEqual([due]);
+    expect(assistant.listTasks().map((task) => task.id)).toEqual([due, later, paused]);
+  });
+
+  it("should record a run and keep the task's conversation when the task is deleted", () => {
+    const conversation = assistant.createConversation("Daily", NOW);
+    const taskId = assistant.addTask({ title: "Daily", prompt: "Sum up", schedule: DAILY }, NOW, NOW);
+    const linked = assistant.createConversation("Daily", NOW, taskId);
+
+    assistant.recordRun(taskId, NOW, NOW + 24 * 60 * MIN, conversation);
+    expect(assistant.getTask(taskId)).toMatchObject({ lastRunAt: NOW, nextRunAt: NOW + 24 * 60 * MIN, conversationId: conversation });
+
+    assistant.deleteTask(taskId);
+    expect(assistant.getTask(taskId)).toBeNull();
+    expect(assistant.getConversation(linked)?.taskId).toBeNull();
+  });
+});

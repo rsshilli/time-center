@@ -10,6 +10,8 @@ import type { WindowManager } from "./WindowManager";
 
 /** What the tray needs from the rest of the app. */
 export interface TrayDependencies {
+  /** The assistant's name, from Settings, for its menu item. */
+  botName: () => string;
   backupService: BackupService;
   windows: WindowManager;
   onBackupNow: () => Promise<void>;
@@ -72,6 +74,7 @@ export class TrayController {
         ...(this.showingRecording ? [{ label: "● Recording this call", enabled: false }] : []),
         ...meetingItems,
         { type: "separator" },
+        { label: `${this.deps.botName()}…`, click: () => this.deps.windows.show("ryanbot") },
         { label: "My time…", click: () => this.deps.windows.show("dashboard") },
         { label: "Recordings…", click: () => this.deps.windows.show("recordings") },
         { label: "TODOs…", click: () => this.deps.windows.show("todos") },

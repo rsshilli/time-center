@@ -49,6 +49,7 @@ const api: TimeCenterApi = {
   arrangeTodos: (layout) => ipcRenderer.invoke(IPC.arrangeTodos, layout),
   deleteTodo: (id) => ipcRenderer.invoke(IPC.deleteTodo, id),
   clearDoneTodos: () => ipcRenderer.invoke(IPC.clearDoneTodos),
+  remindTodo: (id, at) => ipcRenderer.invoke(IPC.remindTodo, id, at),
   getTodoActions: () => ipcRenderer.invoke(IPC.getTodoActions),
   runTodoAction: (id, actionId) => ipcRenderer.invoke(IPC.runTodoAction, id, actionId),
   getJiraSettings: () => ipcRenderer.invoke(IPC.getJiraSettings),
@@ -72,6 +73,36 @@ const api: TimeCenterApi = {
   getVoices: () => ipcRenderer.invoke(IPC.getVoices),
   renameVoice: (voiceId, name) => ipcRenderer.invoke(IPC.renameVoice, voiceId, name),
   forgetVoice: (voiceId) => ipcRenderer.invoke(IPC.forgetVoice, voiceId),
+  listAssistantConversations: () => ipcRenderer.invoke(IPC.listAssistantConversations),
+  getAssistantThread: (conversationId) => ipcRenderer.invoke(IPC.getAssistantThread, conversationId),
+  sendAssistantMessage: (conversationId, text) => ipcRenderer.invoke(IPC.sendAssistantMessage, conversationId, text),
+  deleteAssistantConversation: (conversationId) => ipcRenderer.invoke(IPC.deleteAssistantConversation, conversationId),
+  undoAssistantStep: (messageId, index) => ipcRenderer.invoke(IPC.undoAssistantStep, messageId, index),
+  approveAssistantCard: (approvalId, text) => ipcRenderer.invoke(IPC.approveAssistantCard, approvalId, text),
+  declineAssistantCard: (approvalId) => ipcRenderer.invoke(IPC.declineAssistantCard, approvalId),
+  listAssistantTasks: () => ipcRenderer.invoke(IPC.listAssistantTasks),
+  setAssistantTaskPaused: (taskId, paused) => ipcRenderer.invoke(IPC.setAssistantTaskPaused, taskId, paused),
+  deleteAssistantTask: (taskId) => ipcRenderer.invoke(IPC.deleteAssistantTask, taskId),
+  stopAssistantReply: (conversationId) => ipcRenderer.invoke(IPC.stopAssistantReply, conversationId),
+  runAssistantTaskNow: (taskId) => ipcRenderer.invoke(IPC.runAssistantTaskNow, taskId),
+  onAssistantChanged: (callback) => {
+    /** Passes on the conversation id only, not Electron's event. */
+    const listener = (_event: unknown, conversationId: number) => callback(conversationId);
+    ipcRenderer.on(IPC.assistantChanged, listener);
+    return () => {
+      ipcRenderer.removeListener(IPC.assistantChanged, listener);
+    };
+  },
+  getBotName: () => ipcRenderer.invoke(IPC.getBotName),
+  setBotName: (name) => ipcRenderer.invoke(IPC.setBotName, name),
+  onBotNameChanged: (callback) => {
+    /** Passes on the name only, not Electron's event. */
+    const listener = (_event: unknown, name: string) => callback(name);
+    ipcRenderer.on(IPC.botNameChanged, listener);
+    return () => {
+      ipcRenderer.removeListener(IPC.botNameChanged, listener);
+    };
+  },
 };
 
 contextBridge.exposeInMainWorld("timeCenter", api);

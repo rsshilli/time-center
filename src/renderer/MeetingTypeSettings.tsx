@@ -3,7 +3,7 @@ import { MEETING_TYPE_LABELS, type MeetingTypeStatus } from "../shared/ipc";
 import { readableError } from "./CalendarSettings";
 
 /**
- * How Claude Haiku (on Amazon Bedrock, with your AWS keys) sorts meetings into types, and a button to
+ * How Claude Haiku (on your Claude subscription, through Claude Code) sorts meetings into types, and a button to
  * sort the ones still without a type now rather than at the next calendar sync.
  */
 export function MeetingTypeSettings() {
@@ -38,12 +38,12 @@ export function MeetingTypeSettings() {
     <section className="meeting-type-settings">
       <h1>Meeting types</h1>
       <p className="lead">
-        Claude Haiku, on Amazon Bedrock, sorts each meeting into {Object.values(MEETING_TYPE_LABELS).join(", ")}, from
-        its name and who's invited. Only the name and the guests' names and email addresses are sent. It uses the AWS
-        keys your ~/.bashrc exports. Fix a wrong guess on My time; repeats of that meeting keep your pick.
+        Claude Haiku sorts each meeting into {Object.values(MEETING_TYPE_LABELS).join(", ")}, from its name and who's
+        invited. Only the name and the guests' names and email addresses are sent. It runs on your Claude subscription,
+        through Claude Code on this Mac. Fix a wrong guess on My time; repeats of that meeting keep your pick.
       </p>
       <dl className="backup-status">
-        <dt>AWS keys</dt>
+        <dt>Claude</dt>
         <dd>{status.via ? `Using ${status.via}` : "Looked up at the first sort"}</dd>
         {status.lastRunAt && (
           <>

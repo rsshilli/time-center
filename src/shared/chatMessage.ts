@@ -1,8 +1,16 @@
-/** Every message RyanBot sends starts with this, so nobody takes it for Ryan typing. */
+import { DEFAULT_BOT_NAME } from "./botName";
+
+/** Every message the assistant sends starts with this, so nobody takes it for Ryan typing. */
 export const BOT_MARK = "🤖";
 
-/** How RyanBot introduces itself the first time it posts in a space. */
-export const BOT_INTRO = "Hi, I'm RyanBot, an AI assistant posting for Ryan.";
+/**
+ * How the assistant introduces itself the first time it posts in a space.
+ * @param name The assistant's name, from Settings.
+ * @returns The introduction.
+ */
+export function botIntro(name: string): string {
+  return `Hi, I'm ${name}, an AI assistant posting for Ryan.`;
+}
 
 /** The longest message body the popup sends, in characters (Google Chat allows 4,096 bytes). */
 export const MAX_CHAT_CHARS = 3_000;
@@ -58,17 +66,19 @@ export function withTicketLink(body: string, url: string): string {
  * The message as it will be posted: the robot, then the introduction on a first post in that space, then what was
  * written. The popup's preview and the send both use this, so what you approve is what goes out.
  * @param body What Opus wrote, as you edited it.
- * @param firstTime Whether RyanBot has never posted in that space.
+ * @param firstTime Whether the assistant has never posted in that space.
+ * @param name The assistant's name, from Settings.
  * @returns The whole message.
  */
-export function composeChatMessage(body: string, firstTime: boolean): string {
+export function composeChatMessage(body: string, firstTime: boolean, name: string = DEFAULT_BOT_NAME): string {
   let text = body.trim();
   if (text.startsWith(BOT_MARK)) {
     text = text.slice(BOT_MARK.length).trim();
   }
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // Only an introduction counts, not a passing mention like "RyanBot will follow up".
-  if (firstTime && !/\bI(?:'|’| a)m RyanBot\b/i.test(text)) {
-    text = `${BOT_INTRO} ${text}`;
+  if (firstTime && !new RegExp(`(?:^|\\W)I(?:'|’| a)m ${escaped}(?!\\w)`, "i").test(text)) {
+    text = `${botIntro(name)} ${text}`;
   }
   return `${BOT_MARK} ${text}`;
 }

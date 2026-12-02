@@ -1,7 +1,7 @@
 import { MAX_TODO_CHARS } from "../../src/shared/ipc";
 import { Store } from "../../src/main/store/Store";
 import { TodoStore } from "../../src/main/todos/TodoStore";
-import { type TodoAction, assertLayout, assertNewTodo, describeActions, recordSent, runTodoAction } from "../../src/main/todos/todoIpc";
+import { type TodoAction, assertLayout, assertNewTodo, assertReminder, describeActions, recordSent, runTodoAction } from "../../src/main/todos/todoIpc";
 
 const NOW = new Date(2026, 10, 10, 9).getTime();
 
@@ -87,6 +87,19 @@ describe("todoIpc", () => {
     expect(() => assertNewTodo({ markdown: "a", section: "work", source: { recordingId: -1, title: "x", saidAt: NOW } })).toThrow();
     expect(() => assertNewTodo({ markdown: "a" })).toThrow(/Work or Personal/);
     expect(() => assertNewTodo({ markdown: "a", section: "hobby" })).toThrow(/Work or Personal/);
+  });
+});
+
+describe("assertReminder", () => {
+  const now = new Date(2026, 11, 1, 9).getTime();
+
+  it("should accept a future time or null, and refuse past, far-off or non-number times", () => {
+    expect(assertReminder(now + 60_000, now)).toBe(now + 60_000);
+    expect(assertReminder(null, now)).toBeNull();
+    expect(() => assertReminder(now - 1, now)).toThrow(/future/);
+    expect(() => assertReminder(now + 6 * 366 * 86_400_000, now)).toThrow(/five years/);
+    expect(() => assertReminder("tomorrow", now)).toThrow(/future/);
+    expect(() => assertReminder(Number.NaN, now)).toThrow(/future/);
   });
 });
 

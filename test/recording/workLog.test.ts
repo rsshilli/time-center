@@ -25,7 +25,7 @@ function segment(title: string | null, minutes: number, kind: StoredSegment["kin
 
 /** A TODO added and maybe ticked at these times. */
 function todo(markdown: string, createdAt: number, doneAt: number | null): Todo {
-  return { id: 1, markdown, section: "work", createdAt, doneAt, source: null, sent: [] };
+  return { id: 1, markdown, section: "work", createdAt, doneAt, source: null, sent: [], remindAt: null };
 }
 
 describe("readPeriod", () => {

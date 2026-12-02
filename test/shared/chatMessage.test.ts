@@ -1,4 +1,6 @@
-import { BOT_INTRO, CHAT_PURPOSES, MAX_CHAT_CHARS, composeChatMessage, withTicketLink } from "../../src/shared/chatMessage";
+import { CHAT_PURPOSES, MAX_CHAT_CHARS, botIntro, composeChatMessage, withTicketLink } from "../../src/shared/chatMessage";
+
+const BOT_INTRO = botIntro("RyanBot");
 
 describe("CHAT_PURPOSES", () => {
   it("should offer Ryan's four choices, in his order and words", () => {
@@ -48,5 +50,17 @@ describe("composeChatMessage", () => {
 
   it("should not double the robot when the message already starts with one", () => {
     expect(composeChatMessage("🤖  Is the fix ready?", false)).toBe("🤖 Is the fix ready?");
+  });
+
+  it("should introduce the assistant by the name chosen in Settings", () => {
+    expect(composeChatMessage("Is the fix ready?", true, "Jeeves")).toBe("🤖 Hi, I'm Jeeves, an AI assistant posting for Ryan. Is the fix ready?");
+  });
+
+  it("should not introduce a renamed assistant twice when the message already does", () => {
+    expect(composeChatMessage("Hi, I'm Mr. Bot (beta). Is the fix ready?", true, "Mr. Bot (beta)")).toBe("🤖 Hi, I'm Mr. Bot (beta). Is the fix ready?");
+  });
+
+  it("should still introduce a renamed assistant when the message only names the old one", () => {
+    expect(composeChatMessage("Hi, I'm RyanBot. Is the fix ready?", true, "Jeeves")).toBe("🤖 Hi, I'm Jeeves, an AI assistant posting for Ryan. Hi, I'm RyanBot. Is the fix ready?");
   });
 });

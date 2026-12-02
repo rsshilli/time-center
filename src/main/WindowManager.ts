@@ -4,7 +4,7 @@ import { BrowserWindow, shell } from "electron";
 import { COWORK_URL } from "../shared/ipc";
 
 /** The screens the single app window can show. */
-export type Screen = "dashboard" | "recordings" | "todos" | "permissions" | "settings";
+export type Screen = "ryanbot" | "dashboard" | "recordings" | "todos" | "permissions" | "settings";
 
 /**
  * Owns the one app window. It is created when needed and destroyed (not hidden) when closed, so the
@@ -19,29 +19,31 @@ export class WindowManager {
   /**
    * Shows a screen, creating the window if it isn't open and focusing it either way.
    * @param screen Which screen to show.
+   * @param detail What on it, e.g. a RyanBot conversation's id; added to the hash as `#/ryanbot/12`.
    */
-  show(screen: Screen): void {
+  show(screen: Screen, detail: string | null = null): void {
+    const path = detail === null ? screen : `${screen}/${encodeURIComponent(detail)}`;
     if (!this.window || this.window.isDestroyed()) {
       this.window = this.createWindow();
-      this.load(this.window, screen).catch((error: unknown) => {
+      this.load(this.window, path).catch((error: unknown) => {
         console.error("Time Center: the window failed to load", error);
       });
     } else {
       // Switching screens in an open window changes only the hash: no reload, so nothing typed is lost
       // and two quick clicks can't abort each other's page load.
-      void this.window.webContents.executeJavaScript(`location.hash = ${JSON.stringify(`#/${screen}`)}`);
+      void this.window.webContents.executeJavaScript(`location.hash = ${JSON.stringify(`#/${path}`)}`);
     }
     this.window.show();
     this.window.focus();
   }
 
   /**
-   * Brings the window forward as it was, for a click on the Dock icon: the screen you left it on, or My time when
+   * Brings the window forward as it was, for a click on the Dock icon: the screen you left it on, or RyanBot when
    * it isn't open.
    */
   bringForward(): void {
     if (!this.window || this.window.isDestroyed()) {
-      this.show("dashboard");
+      this.show("ryanbot");
       return;
     }
     this.window.show();
@@ -94,9 +96,9 @@ export class WindowManager {
   /**
    * Loads the renderer at a screen: the Vite dev server during `npm run dev`, the built file otherwise.
    * @param window The window.
-   * @param screen The screen, passed as the URL hash.
+   * @param screen The screen and what on it ("ryanbot/12"), passed as the URL hash.
    */
-  private async load(window: BrowserWindow, screen: Screen): Promise<void> {
+  private async load(window: BrowserWindow, screen: string): Promise<void> {
     const devServerUrl = process.env.ELECTRON_RENDERER_URL;
     if (devServerUrl) {
       await window.loadURL(`${devServerUrl}#/${screen}`);

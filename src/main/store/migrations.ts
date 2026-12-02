@@ -304,4 +304,59 @@ export const MIGRATIONS: readonly string[] = [
    WHERE voice_id IN (SELECT id FROM voices WHERE name = 'You');
   UPDATE recordings SET your_voice_learned_at = NULL, your_voice_embedding = NULL, your_voice_weight = NULL;
   `,
+  `
+  -- "Remind me later" on a TODO: when (ISO time) it comes back. While set, the item is hidden from the list; when
+  -- it's due, a Mac notification shows and the item returns to the top of its section with this cleared.
+  ALTER TABLE todos ADD COLUMN remind_at TEXT;
+  `,
+  `
+  -- RyanBot, the assistant tab. A conversation holds messages in the Messages API's own shape (content is its
+  -- JSON blocks, tool calls and results included), so a conversation can carry on exactly where it left off.
+  -- steps lists what a reply did (with how to undo a TODO change); an approval is something other people would
+  -- see (a Chat message, a ticket move), done only when you press Approve.
+  CREATE TABLE assistant_conversations (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    task_id INTEGER
+  );
+  CREATE TABLE assistant_messages (
+    id INTEGER PRIMARY KEY,
+    conversation_id INTEGER NOT NULL REFERENCES assistant_conversations(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    at TEXT NOT NULL,
+    steps TEXT NOT NULL DEFAULT '[]',
+    error TEXT,
+    scheduled INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX assistant_messages_by_conversation ON assistant_messages (conversation_id, id);
+  CREATE TABLE assistant_approvals (
+    id INTEGER PRIMARY KEY,
+    conversation_id INTEGER NOT NULL REFERENCES assistant_conversations(id) ON DELETE CASCADE,
+    message_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    text TEXT,
+    payload TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'waiting',
+    result TEXT,
+    url TEXT,
+    reported INTEGER NOT NULL DEFAULT 0
+  );
+  -- A recurring task (like Muse's Upcoming): schedule is JSON {kind, time, weekday, date}; its answers go into
+  -- one conversation.
+  CREATE TABLE assistant_tasks (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    schedule TEXT NOT NULL,
+    next_run_at TEXT,
+    last_run_at TEXT,
+    conversation_id INTEGER,
+    paused INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  `,
 ];

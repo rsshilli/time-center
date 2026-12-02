@@ -3,8 +3,9 @@ import { withSend } from "../../shared/sends";
 import { type NewTodo, TODO_SECTIONS, type Todo, type TodoLayout, type TodoSent } from "../../shared/ipc";
 
 /**
- * The todos table (migrations 13, 16): your TODO list. Items still to do are kept in your order (position)
- * within their section (Work or Personal); done items sort after them, most recently done first.
+ * The todos table (migrations 13, 16, 22): your TODO list. Items still to do are kept in your order (position)
+ * within their section (Work or Personal); done items sort after them, most recently done first. An item with
+ * a reminder (remind_at) is hidden until it's due.
  */
 export class TodoStore {
   /** @param db The open database. */
@@ -72,7 +73,7 @@ export class TodoStore {
    */
   setDone(id: number, done: boolean, now: number): void {
     const changes = done
-      ? this.db.prepare("UPDATE todos SET done_at = ? WHERE id = ?").run(new Date(now).toISOString(), id).changes
+      ? this.db.prepare("UPDATE todos SET done_at = ?, remind_at = NULL WHERE id = ?").run(new Date(now).toISOString(), id).changes
       : this.db.prepare("UPDATE todos SET done_at = NULL, position = ? WHERE id = ?").run(this.topPosition() - 1, id).changes;
     this.assertChanged(changes);
   }
@@ -84,8 +85,11 @@ export class TodoStore {
    */
   arrange(layout: TodoLayout): void {
     const ids = TODO_SECTIONS.flatMap((section) => layout[section]);
-    const open = (this.db.prepare("SELECT id FROM todos WHERE done_at IS NULL").all() as { id: number }[]).map((row) => Number(row.id));
-    const same = ids.length === open.length && new Set(ids).size === ids.length && ids.every((id) => open.includes(id));
+    const open = this.db.prepare("SELECT id, remind_at FROM todos WHERE done_at IS NULL").all() as { id: number; remind_at: string | null }[];
+    const openIds = open.map((row) => Number(row.id));
+    // Items waiting on a reminder are hidden, so the window may leave them out (or, once due, include them).
+    const shown = open.filter((row) => row.remind_at === null).map((row) => Number(row.id));
+    const same = new Set(ids).size === ids.length && ids.every((id) => openIds.includes(id)) && shown.every((id) => ids.includes(id));
     if (!same) {
       throw new Error("The list changed while you were dragging; try again.");
     }
@@ -130,6 +134,34 @@ export class TodoStore {
   }
 
   /**
+   * Sets when "Remind me later" brings an item back, or (at null) brings it back now, to the top of its section.
+   * @param id The item.
+   * @param at When, or null.
+   */
+  setReminder(id: number, at: number | null): void {
+    const changes =
+      at === null
+        ? this.db.prepare("UPDATE todos SET remind_at = NULL, position = ? WHERE id = ? AND done_at IS NULL").run(this.topPosition() - 1, id).changes
+        : this.db.prepare("UPDATE todos SET remind_at = ? WHERE id = ? AND done_at IS NULL").run(new Date(at).toISOString(), id).changes;
+    this.assertChanged(changes);
+  }
+
+  /**
+   * Brings back every item whose reminder is due: clears the reminder and puts it at the top of its section.
+   * @param now The time now.
+   * @returns The items brought back, as they are now.
+   */
+  bringBackDue(now: number): Todo[] {
+    const due = (this.db.prepare("SELECT id, remind_at FROM todos WHERE done_at IS NULL AND remind_at IS NOT NULL").all() as { id: number; remind_at: string }[])
+      .filter((row) => Date.parse(row.remind_at) <= now)
+      .map((row) => Number(row.id));
+    for (const id of due) {
+      this.setReminder(id, null);
+    }
+    return due.map((id) => this.getTodo(id)).filter((todo): todo is Todo => todo !== null);
+  }
+
+  /**
    * The smallest position in use, so a new item can go above it.
    * @returns It, or 0 when the list is empty.
    */
@@ -170,6 +202,7 @@ function toTodo(row: Record<string, unknown>): Todo {
             saidAt: Date.parse(String(row.source_said_at)),
           },
     sent: parseSent(String(row.sent)),
+    remindAt: row.remind_at === null || row.remind_at === undefined ? null : Date.parse(String(row.remind_at)),
   };
 }
 

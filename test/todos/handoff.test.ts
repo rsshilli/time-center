@@ -46,6 +46,7 @@ function todo(markdown = "Send Dana the **test** cards"): Todo {
     doneAt: null,
     source: { recordingId: 3, title: "Weekly sync", saidAt: SAID_AT },
     sent: [],
+    remindAt: null,
   };
 }
 

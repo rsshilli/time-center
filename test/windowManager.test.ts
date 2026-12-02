@@ -56,11 +56,18 @@ describe("WindowManager.bringForward", () => {
     made.length = 0;
   });
 
-  it("should open My time when no window is open, as a click on the Dock icon", () => {
+  it("should open RyanBot, the first tab, when no window is open, as a click on the Dock icon", () => {
     new WindowManager().bringForward();
 
     expect(made).toHaveLength(1);
-    expect(made[0].calls).toEqual(expect.arrayContaining(["load /dashboard", "show", "focus"]));
+    expect(made[0].calls).toEqual(expect.arrayContaining(["load /ryanbot", "show", "focus"]));
+  });
+
+  it("should open a RyanBot conversation by its id, as a task's notification does", () => {
+    const windows = new WindowManager();
+    windows.show("ryanbot", "12");
+
+    expect(made[0].calls).toEqual(expect.arrayContaining(["load /ryanbot/12"]));
   });
 
   it("should bring the open window forward on the screen it was left on, without switching it", () => {

@@ -17,6 +17,17 @@ which Claude reads for action items. A TODO you hand to Claude (a Cowork task or
 
 ## What it does
 
+- **RyanBot tab.** The first tab (rename the assistant under Settings → Assistant; the tab, menu bar item,
+  notifications and its Google Chat introduction all follow): a chat with Claude Opus 5.5 that can use Time Center's data. Ask it how you
+  spent your time ("how much time did I spend in meetings this week?"), what was said on your calls, what's on
+  your calendar or your sprint, or ask it to add, change, tick off or snooze TODOs. Changes to your own TODOs
+  happen straight away and each shows under the reply with **Undo**. Anything other people would see (a Google
+  Chat message, moving a Jira ticket, drafting a Jira ticket in Claude Desktop) waits on a card until you
+  press **Approve**; a Chat message can be edited on the card first. Ask it to do something on a schedule
+  ("every weekday at 5 PM, sum up my day") and it lists the task under **Upcoming**, runs it on time in its own
+  chat, and shows the answer as a Mac notification you can click. A run missed while the Mac was asleep or the
+  app was closed happens once, as soon as it can. Past chats are listed down the side; the mic button types what
+  you say. It runs on your Claude subscription, like the rest of the app (see below).
 - **My time tab.** A timeline of the day, with each stretch of time labelled by app, website or window and
   sorted into categories such as "Code review" or "Email". Click any stretch to see the screenshot taken
   then. To add time the Mac couldn't see, such as a call on your phone or a drive, drag across the timeline.
@@ -89,8 +100,9 @@ which Claude reads for action items. A TODO you hand to Claude (a Cowork task or
 - [Homebrew](https://brew.sh), for whisper.cpp: `brew install whisper-cpp`.
 - Google Chrome, for Meet and Teams, and to read the address of the tab you're on.
 - **Optional:** a Google Cloud OAuth client, for calendar joining (see below; QbDVision folks get one from AWS).
-- **Optional:** AWS credentials, for backups to S3, and for Claude on Amazon Bedrock (sorting meetings
-  into types, answering questions about your calls, finding action items).
+- **Optional:** AWS credentials, for backups to S3.
+- **Optional:** [Claude Code](https://claude.com/claude-code), signed in to your Claude account, for every AI
+  feature (RyanBot, sorting meetings into types, answering questions about your calls, finding action items).
 
 ## Install
 
@@ -186,16 +198,23 @@ ready to edit, and a list of your qbdvision worktrees; **Send** starts a QbDCode
 **Send a Google Chat message…** first asks what the message is for: **Delegate this task to somebody**,
 **Give an update on how it's going**, **Share the Jira ticket that has been created** (pick from the item's own
 tickets, then ones you created in the last 14 days; the ticket's link is always in the message), or **Other**
-(type what it should say). Then Opus (on Bedrock) picks who it's for and writes a short message for that purpose.
+(type what it should say). Then Opus picks who it's for and writes a short message for that purpose.
 **← Change what it's for** goes back to change the choice.
 The popup shows who it goes to at the top, with Opus's reason. You can pick another of your spaces, or type a
 name or email under "Someone else". The message is editable, and **Will be posted as** shows exactly what goes
 out. Nothing is sent until **Send**. Messages go from your own Google account and always start with 🤖. The
 first time RyanBot posts in a space, the message also opens with "Hi, I'm RyanBot, an AI assistant posting
-for Ryan." Someone you've never messaged gets a new direct message. The popup uses QbDCode's Google Chat
+for Ryan." (with the name from Settings → Assistant). Someone you've never messaged gets a new direct message. The popup uses QbDCode's Google Chat
 sign-in (`~/.qbdcode/google-chat-send.json`, made with `node scripts/google-chat-signin.js --send` in QbDCode).
 People are found from the members of your 60 most recent spaces, because directory search is switched off in
 that Google project.
+
+A TODO's ⋯ → **Remind me later…** (also the last choice in the Chat popup, **Remind me later instead**) sends
+nothing and needs no sign-in: pick **In a day**, **In a week**, **In a month** (each at the same time of day) or
+**At a time I pick**, then **Remind me**. The item disappears from its section into a **Reminders** fold below the
+list, with **Change…** and **Bring back now** on each. When the time comes, a Mac notification says so (click it
+to open the TODO tab), and the item is back at the top of its section. A reminder that came due while the app was
+closed shows when it next starts.
 
 ### Weekly backup to S3
 
@@ -204,20 +223,24 @@ can also enter a KMS key. Once a week the app uploads a copy of the database, an
 week the Mac was off. To move to a new Mac, use **Restore latest backup…** on the same page. Screenshots
 and audio aren't included.
 
-### Claude on Amazon Bedrock (meeting types, questions and action items)
+### Claude (RyanBot, meeting types, questions and action items)
 
-Three features use Claude on Amazon Bedrock:
+Every AI feature runs on your Claude subscription (Pro, Max, Team or Enterprise), through
+[Claude Code](https://claude.com/claude-code) on this Mac, so there's no API bill and no AWS keys:
 
-- **Meeting types.** Under **Settings → Meeting types**, Claude Haiku 4.5 labels each meeting as a
-  one-on-one, a daily stand-up, management, an architecture or product review, a customer call, or other.
-  It sends only the meeting's title and attendee list.
-- **Questions about calls.** Claude Sonnet 5.5 answers what you ask on the Recordings tab. It sends the
+- **RyanBot.** Claude Opus, on the RyanBot tab.
+- **Meeting types.** Under **Settings → Meeting types**, Claude Haiku labels each meeting as a one-on-one, a
+  daily stand-up, management, an architecture or product review, a customer call, or other. It sends only the
+  meeting's title and attendee list.
+- **Questions about calls.** Claude Sonnet answers what you ask on the Recordings tab. It sends the
   transcripts of the calls your question covers, with their meeting titles and times.
-- **Action items.** Claude Haiku 4.5 reads the transcript of the call you're watching on the Recordings
-  tab, with the action items it found so far. Nothing is sent when the tab is closed or the window is hidden.
+- **Action items and Catch me up.** Claude reads the transcript of the call you're watching on the Recordings
+  tab. Nothing is sent when the tab is closed or the window is hidden.
+- **Chat messages.** Claude Opus picks who a TODO's Google Chat message goes to and writes it.
 
-All three use the AWS keys your login shell exports (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and
-`AWS_REGION`, which defaults to `us-east-1`). The account needs Bedrock access to Anthropic models.
+Install Claude Code and sign in once (run `claude` in Terminal). Time Center finds the signed-in login itself,
+including QbDCode's per-account logins, and runs Claude Code with its own tools, plugins and settings switched off.
+Each answer counts toward your plan's usage limits; when a limit is reached, answers fail until it resets.
 
 ## Where your data lives
 

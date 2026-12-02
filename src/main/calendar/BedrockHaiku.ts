@@ -27,13 +27,17 @@ export interface AwsKeys {
   region: string | null;
 }
 
-/** Sends one Messages API request to Haiku; the seam MeetingTyper is tested through. */
+/**
+ * Sends one Messages API request to Claude; the seam every AI feature is tested through. ClaudeCode (your claude.ai
+ * subscription) is what the app uses; BedrockHaiku is kept as the AWS alternative.
+ */
 export interface HaikuClient {
   /**
-   * @param body A Messages API body without `model` (Bedrock picks the model from the call).
-   * @returns Haiku's reply.
+   * @param body A Messages API body without `model` (the client picks the model).
+   * @param options signal stops the request.
+   * @returns Claude's reply.
    */
-  invoke(body: object): Promise<unknown>;
+  invoke(body: object, options?: { signal?: AbortSignal }): Promise<unknown>;
   /** @returns Where the AWS keys came from, once a call has looked; null before. */
   describe(): string | null;
 }

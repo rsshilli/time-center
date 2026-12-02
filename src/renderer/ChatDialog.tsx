@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useBotName } from "./botName";
 import {
   CHAT_PURPOSES,
   type ChatAsk,
@@ -10,16 +11,19 @@ import {
 } from "../shared/chatMessage";
 import type { ChatDestination, ChatDraft } from "../shared/ipc";
 import { readableError } from "./CalendarSettings";
+import { RemindPicker, useRemindChoice } from "./RemindDialog";
 
 /**
  * The popup that sends a Google Chat message about an item. First you say what it's for (delegate it, an update,
  * share its Jira ticket, or something else); then Opus picks who it goes to (shown at the top) and writes it. You can
  * change either, and the preview shows exactly what will be posted, robot and introduction included. Nothing is
- * sent until "Send".
+ * sent until "Send". Or pick "Remind me later instead" (in a day, a week, a month, or at a time you pick): nothing
+ * is sent, and the item is hidden until then.
  * @param props.listTickets Reads the Jira tickets "Share the Jira ticket" can offer.
  * @param props.prepare Has Opus pick and write for the purpose chosen.
  * @param props.find Looks people up by name or email, for "Someone else".
  * @param props.send Sends the message as edited to the place picked.
+ * @param props.remind Hides the item until a time, then brings it back with a notification.
  * @param props.onClose Closes the popup without sending anything.
  */
 export function ChatDialog({
@@ -27,15 +31,20 @@ export function ChatDialog({
   prepare,
   find,
   send: sendMessage,
+  remind,
   onClose,
 }: {
   listTickets(): Promise<ChatTicket[]>;
   prepare(ask: ChatAsk): Promise<ChatDraft>;
   find(query: string): Promise<ChatDestination[]>;
   send(destinationId: string, body: string, shownFirstTime: boolean): Promise<void>;
+  remind(at: number): Promise<void>;
   onClose(): void;
 }) {
-  const [purpose, setPurpose] = useState<ChatPurpose | null>(null);
+  const botName = useBotName();
+  // "remind" is the choice to send nothing now and be reminded about the item later instead.
+  const [purpose, setPurpose] = useState<ChatPurpose | "remind" | null>(null);
+  const picker = useRemindChoice(null);
   const [tickets, setTickets] = useState<ChatTicket[] | null>(null);
   const [ticketKey, setTicketKey] = useState("");
   const [note, setNote] = useState("");
@@ -84,8 +93,9 @@ export function ChatDialog({
     return () => window.removeEventListener("keydown", onKey);
   }, [sending, writing, onClose]);
 
+  const remindAt = purpose === "remind" ? picker.at : null;
   const ask: ChatAsk | null =
-    purpose === null
+    purpose === null || purpose === "remind"
       ? null
       : purpose === "ticket"
         ? ticketKey
@@ -116,6 +126,22 @@ export function ChatDialog({
       setProblem(readableError(failure));
     } finally {
       setWriting(false);
+    }
+  };
+
+  /** Hides the item until the reminder time and closes the popup; nothing is sent. */
+  const remindLater = async () => {
+    if (remindAt === null || sending) {
+      return;
+    }
+    setSending(true);
+    setProblem(null);
+    try {
+      await remind(remindAt);
+      onClose();
+    } catch (failure) {
+      setProblem(readableError(failure));
+      setSending(false);
     }
   };
 
@@ -167,7 +193,7 @@ export function ChatDialog({
   return (
     <div className="dialog-backdrop">
       <div className="dialog chat-dialog" role="dialog" aria-modal="true" aria-labelledby="chat-dialog-title">
-        <h2 id="chat-dialog-title">Send a Google Chat message</h2>
+        <h2 id="chat-dialog-title">{purpose === "remind" ? "Remind me later" : "Send a Google Chat message"}</h2>
         {!draft && (
           <fieldset className="chat-purposes" disabled={writing}>
             <legend className="muted">What's it for?</legend>
@@ -213,6 +239,13 @@ export function ChatDialog({
                 )}
               </div>
             ))}
+            <div className="chat-purpose">
+              <label>
+                <input type="radio" name="chat-purpose" checked={purpose === "remind"} onChange={() => setPurpose("remind")} />
+                Remind me later instead
+              </label>
+              {purpose === "remind" && <RemindPicker picker={picker} />}
+            </div>
           </fieldset>
         )}
         {writing && <p className="muted">Opus is picking who it goes to and writing it…</p>}
@@ -255,7 +288,7 @@ export function ChatDialog({
             {place && body.trim() !== "" && (
               <div className="wide chat-preview">
                 <span className="muted">Will be posted as</span>
-                <p>{composeChatMessage(body, place.firstTime)}</p>
+                <p>{composeChatMessage(body, place.firstTime, botName)}</p>
               </div>
             )}
           </div>
@@ -274,6 +307,10 @@ export function ChatDialog({
           {draft ? (
             <button type="button" disabled={!ready} onClick={() => void send()}>
               {sending ? "Sending…" : "Send"}
+            </button>
+          ) : purpose === "remind" ? (
+            <button type="button" disabled={remindAt === null || sending} onClick={() => void remindLater()}>
+              {sending ? "Saving…" : "Remind me"}
             </button>
           ) : (
             <button type="button" disabled={!ask || writing} onClick={() => void write()}>

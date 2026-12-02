@@ -1,3 +1,4 @@
+import type { AssistantConversation, AssistantTask, AssistantThread } from "./assistant";
 import type { ChatAsk, ChatTicket } from "./chatMessage";
 
 /** The macOS permissions the app needs, in the order the onboarding screen shows them. */
@@ -498,6 +499,8 @@ export interface Todo {
   doneAt: number | null;
   source: TodoSource | null;
   sent: TodoSent[];
+  /** When "Remind me later" brings it back; null when no reminder is set. The list hides it until then. */
+  remindAt: number | null;
 }
 
 /** A new item: its text, its section, and the call it came from if any. */
@@ -519,7 +522,7 @@ export interface TodoActionInfo {
 }
 
 /** The popups an item's menu can open. */
-export type TodoDialog = "qbdcode" | "chat";
+export type TodoDialog = "qbdcode" | "chat" | "remind";
 
 /** Somewhere a Google Chat message can go: one of your spaces, or a person you may not have messaged yet. */
 export interface ChatDestination {
@@ -684,6 +687,7 @@ export const IPC = {
   arrangeTodos: "todos:arrange",
   deleteTodo: "todos:delete",
   clearDoneTodos: "todos:clear-done",
+  remindTodo: "todos:remind",
   getTodoActions: "todos:actions",
   runTodoAction: "todos:run-action",
   getJiraSettings: "jira:get-settings",
@@ -707,6 +711,23 @@ export const IPC = {
   getVoices: "voices:get",
   renameVoice: "voices:rename",
   forgetVoice: "voices:forget",
+  listAssistantConversations: "assistant:list",
+  getAssistantThread: "assistant:thread",
+  sendAssistantMessage: "assistant:send",
+  deleteAssistantConversation: "assistant:delete",
+  undoAssistantStep: "assistant:undo",
+  approveAssistantCard: "assistant:approve",
+  declineAssistantCard: "assistant:decline",
+  listAssistantTasks: "assistant:tasks",
+  setAssistantTaskPaused: "assistant:pause-task",
+  deleteAssistantTask: "assistant:delete-task",
+  stopAssistantReply: "assistant:stop",
+  runAssistantTaskNow: "assistant:run-task",
+  /** Sent from the main process: a conversation (or 0, the task list) changed. */
+  assistantChanged: "assistant:changed",
+  getBotName: "assistant:get-name",
+  setBotName: "assistant:set-name",
+  botNameChanged: "assistant:name-changed",
 } as const;
 
 /** The API the preload script exposes to the renderer as `window.timeCenter`. */
@@ -800,6 +821,8 @@ export interface TimeCenterApi {
   deleteTodo(id: number): Promise<Todo[]>;
   /** Deletes every done item. */
   clearDoneTodos(): Promise<Todo[]>;
+  /** Hides an item until a time, then brings it back with a notification; null brings it back now. */
+  remindTodo(id: number, at: number | null): Promise<Todo[]>;
   /** What an item's menu offers, and whether each is ready. */
   getTodoActions(): Promise<TodoActionInfo[]>;
   /** Runs a menu action on an item (e.g. makes a Jira ticket) and returns the list with it recorded. */
@@ -847,4 +870,32 @@ export interface TimeCenterApi {
   renameVoice(voiceId: number, name: string): Promise<NamedVoice[]>;
   /** Forgets someone and their voiceprint; their calls go back to "Speaker N". */
   forgetVoice(voiceId: number): Promise<NamedVoice[]>;
+  /** RyanBot's saved conversations, most recent first. */
+  listAssistantConversations(): Promise<AssistantConversation[]>;
+  /** One conversation with everything said in it, or null when it's gone. */
+  getAssistantThread(conversationId: number): Promise<AssistantThread | null>;
+  /** Sends RyanBot a message (null starts a new conversation); answers with the conversation at once, the reply follows. */
+  sendAssistantMessage(conversationId: number | null, text: string): Promise<number>;
+  deleteAssistantConversation(conversationId: number): Promise<void>;
+  /** Takes back a change RyanBot made to your TODOs or tasks. */
+  undoAssistantStep(messageId: number, index: number): Promise<void>;
+  /** Carries out an approval card, with the message as you edited it. */
+  approveAssistantCard(approvalId: number, text: string | null): Promise<void>;
+  declineAssistantCard(approvalId: number): Promise<void>;
+  /** RyanBot's scheduled tasks. */
+  listAssistantTasks(): Promise<AssistantTask[]>;
+  setAssistantTaskPaused(taskId: number, paused: boolean): Promise<AssistantTask[]>;
+  deleteAssistantTask(taskId: number): Promise<AssistantTask[]>;
+  /** Stops the reply RyanBot is writing in a conversation. */
+  stopAssistantReply(conversationId: number): Promise<void>;
+  /** Runs a scheduled task straight away; it then carries on from its normal next time. */
+  runAssistantTaskNow(taskId: number): Promise<AssistantTask[]>;
+  /** Calls back whenever a conversation or the task list changes; returns a function that stops it. */
+  onAssistantChanged(callback: (conversationId: number) => void): () => void;
+  /** The assistant's name, "RyanBot" until changed in Settings. */
+  getBotName(): Promise<string>;
+  /** Renames the assistant; answers with the name as saved. */
+  setBotName(name: string): Promise<string>;
+  /** Calls back with the new name whenever it changes; returns a function that stops it. */
+  onBotNameChanged(callback: (name: string) => void): () => void;
 }

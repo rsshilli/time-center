@@ -1,0 +1,573 @@
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  type AssistantApproval,
+  type AssistantConversation,
+  type AssistantTask,
+  type AssistantThread,
+  type AssistantTurn,
+  describeSchedule,
+  MAX_ASSISTANT_MESSAGE_CHARS,
+} from "../shared/assistant";
+import { parseAssistantText, shortWhen, upcomingWhen, type Inline } from "./assistantText";
+import { useBotName } from "./botName";
+import { readableError } from "./CalendarSettings";
+import { DictationButton } from "./DictationButton";
+
+/** Things to ask, offered on a new chat. */
+const SUGGESTIONS = [
+  "What did I work on yesterday?",
+  "What's on my TODO list?",
+  "How much time did I spend in meetings this week?",
+  "Every weekday at 5 PM, sum up my day",
+];
+
+/**
+ * The assistant's tab (RyanBot unless renamed in Settings): your conversations and scheduled tasks down the side,
+ * the open conversation beside them, and a box to talk to it. Replies show as each step finishes; changes it made can be undone, and
+ * anything other people would see waits on a card for your OK.
+ * @param props.conversationId The open conversation, from the URL; null for a new chat.
+ * @param props.onOpen Opens a conversation (or a new chat, with null).
+ */
+export function RyanBotScreen({ conversationId, onOpen }: { conversationId: number | null; onOpen: (id: number | null) => void }) {
+  const [conversations, setConversations] = useState<AssistantConversation[]>([]);
+  const [tasks, setTasks] = useState<AssistantTask[]>([]);
+  const [thread, setThread] = useState<AssistantThread | null>(null);
+  /** Whether the open conversation has been read at least once, so a chat still loading isn't shown as deleted. */
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  /** Set while a suggestion is being sent, so a double click doesn't start two chats. */
+  const [starting, setStarting] = useState(false);
+  const current = useRef(conversationId);
+  current.current = conversationId;
+
+  /** Reads the open conversation again. */
+  const loadThread = useCallback(async () => {
+    const id = current.current;
+    if (id === null) {
+      setThread(null);
+      setLoaded(true);
+      return;
+    }
+    const next = await window.timeCenter.getAssistantThread(id);
+    if (current.current === id) {
+      setThread(next);
+      setLoaded(true);
+    }
+  }, []);
+
+  /** Reads the conversation list and the scheduled tasks again. */
+  const loadLists = useCallback(async () => {
+    const [list, upcoming] = await Promise.all([window.timeCenter.listAssistantConversations(), window.timeCenter.listAssistantTasks()]);
+    setConversations(list);
+    setTasks(upcoming);
+  }, []);
+
+  useEffect(() => {
+    void loadLists().catch((caught: unknown) => setError(readableError(caught)));
+    return window.timeCenter.onAssistantChanged((changed) => {
+      loadLists().catch((caught: unknown) => setError(readableError(caught)));
+      if (changed === current.current) {
+        loadThread().catch((caught: unknown) => setError(readableError(caught)));
+      }
+    });
+  }, [loadLists, loadThread]);
+
+  useEffect(() => {
+    setError(null);
+    setLoaded(false);
+    setThread(null);
+    void loadThread().catch((caught: unknown) => setError(readableError(caught)));
+  }, [conversationId, loadThread]);
+
+  /**
+   * Sends a message in the open conversation, or starts one.
+   * @param text What you said.
+   */
+  const send = async (text: string) => {
+    setError(null);
+    const id = await window.timeCenter.sendAssistantMessage(conversationId, text);
+    if (id !== conversationId) {
+      onOpen(id);
+    } else {
+      await loadThread();
+    }
+  };
+
+  /**
+   * Runs a request and shows its error here.
+   * @param action The request.
+   */
+  const attempt = (action: () => Promise<unknown>) => {
+    setError(null);
+    action().catch((caught: unknown) => setError(readableError(caught)));
+  };
+
+  const missing = conversationId !== null && loaded && thread === null;
+  return (
+    <div className="ryanbot">
+      <aside className="ryanbot-side">
+        <button type="button" className="ryanbot-new" onClick={() => onOpen(null)}>
+          ＋ New chat
+        </button>
+        <Upcoming
+          tasks={tasks}
+          onOpen={onOpen}
+          onPause={(task) => attempt(async () => setTasks(await window.timeCenter.setAssistantTaskPaused(task.id, !task.paused)))}
+          onDelete={(task) => attempt(async () => setTasks(await window.timeCenter.deleteAssistantTask(task.id)))}
+          onRunNow={(task) => attempt(async () => setTasks(await window.timeCenter.runAssistantTaskNow(task.id)))}
+        />
+        <h2 className="ryanbot-side-heading">Chats</h2>
+        {conversations.length === 0 && <p className="muted ryanbot-side-empty">Nothing yet.</p>}
+        <ul className="ryanbot-chats">
+          {conversations.map((conversation) => (
+            <li key={conversation.id} className={conversation.id === conversationId ? "active" : ""}>
+              <button type="button" className="ryanbot-chat" onClick={() => onOpen(conversation.id)} title={conversation.title}>
+                <span className="ryanbot-chat-title">
+                  {conversation.taskId !== null && <span aria-label="Scheduled task">⏰ </span>}
+                  {conversation.title}
+                </span>
+                <span className="ryanbot-chat-when">{shortWhen(conversation.updatedAt, Date.now())}</span>
+              </button>
+              <button
+                type="button"
+                className="ryanbot-chat-delete"
+                aria-label={`Delete "${conversation.title}"`}
+                title="Delete this chat"
+                onClick={() =>
+                  attempt(async () => {
+                    if (!window.confirm(`Delete "${conversation.title}"? This can't be undone.`)) {
+                      return;
+                    }
+                    await window.timeCenter.deleteAssistantConversation(conversation.id);
+                    if (conversation.id === conversationId) {
+                      onOpen(null);
+                    }
+                    await loadLists();
+                  })
+                }
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      </aside>
+      <section className="ryanbot-main">
+        {missing ? (
+          <p className="muted ryanbot-gone">This chat has been deleted.</p>
+        ) : conversationId === null ? (
+          <Welcome
+            onPick={(text) => {
+              if (starting) {
+                return;
+              }
+              setStarting(true);
+              attempt(() => send(text).finally(() => setStarting(false)));
+            }}
+          />
+        ) : thread === null ? (
+          <div className="ryanbot-thread" />
+        ) : (
+          <Conversation thread={thread} onError={setError} />
+        )}
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        <Composer
+          busy={(thread?.busy ?? false) || starting}
+          disabled={missing}
+          onSend={send}
+          onStop={conversationId === null ? null : () => attempt(() => window.timeCenter.stopAssistantReply(conversationId))}
+          onError={setError}
+        />
+      </section>
+    </div>
+  );
+}
+
+/**
+ * The greeting and suggestions on a new chat.
+ * @param props.onPick Sends a suggestion.
+ */
+function Welcome({ onPick }: { onPick: (text: string) => void }) {
+  return (
+    <div className="ryanbot-welcome">
+      <div className="ryanbot-avatar big" aria-hidden="true">
+        🐰
+      </div>
+      <h1>Hi Ryan. What can I do for you?</h1>
+      <p className="muted">
+        I can look at your time, calls, calendar, TODOs and Jira tickets, change your TODOs, and do things on a schedule. Anything other people
+        would see waits for your OK.
+      </p>
+      <div className="ryanbot-suggestions">
+        {SUGGESTIONS.map((text) => (
+          <button type="button" key={text} className="ryanbot-suggestion" onClick={() => onPick(text)}>
+            {text}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The open conversation, kept scrolled to the newest message.
+ * @param props.thread The conversation.
+ * @param props.onError Shows a problem.
+ */
+function Conversation({ thread, onError }: { thread: AssistantThread; onError: (message: string | null) => void }) {
+  const end = useRef<HTMLDivElement>(null);
+  const last = thread.turns[thread.turns.length - 1];
+  const waiting = thread.busy && last?.role === "user";
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" });
+  }, [thread.turns.length, last?.text, last?.steps.length, thread.busy]);
+  return (
+    <div className="ryanbot-thread">
+      {thread.turns.map((turn, at) => (
+        <Turn key={turn.id} turn={turn} working={thread.busy && at === thread.turns.length - 1} onError={onError} />
+      ))}
+      {waiting && (
+        <div className="ryanbot-turn assistant">
+          <div className="ryanbot-avatar" aria-hidden="true">
+            🐰
+          </div>
+          <div className="ryanbot-body">
+            <Thinking />
+          </div>
+        </div>
+      )}
+      <div ref={end} />
+    </div>
+  );
+}
+
+/**
+ * One turn: your message on the right, or RyanBot's reply with what it did and its cards.
+ * @param props.turn The turn.
+ * @param props.working Whether RyanBot is still writing it.
+ * @param props.onError Shows a problem.
+ */
+function Turn({ turn, working, onError }: { turn: AssistantTurn; working: boolean; onError: (message: string | null) => void }) {
+  if (turn.role === "user") {
+    return (
+      <div className="ryanbot-turn user">
+        <div className="ryanbot-bubble">
+          {turn.scheduled && <div className="ryanbot-scheduled">⏰ Scheduled task</div>}
+          {turn.text}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="ryanbot-turn assistant">
+      <div className="ryanbot-avatar" aria-hidden="true">
+        🐰
+      </div>
+      <div className="ryanbot-body">
+        {turn.steps.length > 0 && (
+          <ul className="ryanbot-steps">
+            {turn.steps.map((step) => (
+              <li key={`${step.messageId}-${step.index}`} className={step.undone ? "undone" : ""}>
+                <span>
+                  {step.undone ? "↶" : "✓"} {step.label}
+                </span>
+                {step.undoable && !step.undone && (
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => {
+                      onError(null);
+                      window.timeCenter.undoAssistantStep(step.messageId, step.index).catch((caught: unknown) => onError(readableError(caught)));
+                    }}
+                  >
+                    Undo
+                  </button>
+                )}
+                {step.undone && <span className="muted"> Undone</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+        {turn.text && <ReplyText text={turn.text} />}
+        {turn.approvals.map((approval) => (
+          <ApprovalCard key={approval.id} approval={approval} onError={onError} />
+        ))}
+        {working && <Thinking />}
+        {turn.error && (
+          <p className="error ryanbot-turn-error" role="alert">
+            {turn.error}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Three dots while the assistant works. */
+function Thinking() {
+  const name = useBotName();
+  return (
+    <div className="ryanbot-thinking" role="status" aria-label={`${name} is working`}>
+      <span />
+      <span />
+      <span />
+    </div>
+  );
+}
+
+/**
+ * RyanBot's words, with its bold, code and lists drawn as such.
+ * @param props.text The reply.
+ */
+function ReplyText({ text }: { text: string }) {
+  return (
+    <div className="ryanbot-text">
+      {parseAssistantText(text).map((block, at) =>
+        block.kind === "paragraph" ? (
+          <p key={at}>
+            {block.lines.map((line, index) => (
+              <span key={index}>
+                {index > 0 && <br />}
+                {inline(line)}
+              </span>
+            ))}
+          </p>
+        ) : block.ordered ? (
+          <ol key={at}>
+            {block.items.map((item, index) => (
+              <li key={index}>{inline(item)}</li>
+            ))}
+          </ol>
+        ) : (
+          <ul key={at}>
+            {block.items.map((item, index) => (
+              <li key={index}>{inline(item)}</li>
+            ))}
+          </ul>
+        ),
+      )}
+    </div>
+  );
+}
+
+/**
+ * Draws a line's runs.
+ * @param runs The runs.
+ * @returns The elements.
+ */
+function inline(runs: Inline[]): ReactNode[] {
+  return runs.map((run, at) => (run.kind === "bold" ? <strong key={at}>{run.text}</strong> : run.kind === "code" ? <code key={at}>{run.text}</code> : <span key={at}>{run.text}</span>));
+}
+
+/**
+ * Something RyanBot wants to do that others would see: what it is, the message (editable), and Approve or
+ * Decline; afterwards, how it went.
+ * @param props.approval The card.
+ * @param props.onError Shows a problem.
+ */
+function ApprovalCard({ approval, onError }: { approval: AssistantApproval; onError: (message: string | null) => void }) {
+  const [text, setText] = useState(approval.text ?? "");
+  const waiting = approval.state === "waiting";
+  return (
+    <div className={`ryanbot-card ${approval.state}`}>
+      <div className="ryanbot-card-title">
+        {waiting ? "Needs your OK: " : ""}
+        {approval.title}
+      </div>
+      {approval.text !== null &&
+        (waiting ? (
+          <textarea className="ryanbot-card-text" value={text} rows={Math.min(8, Math.max(2, text.split("\n").length + 1))} onChange={(event) => setText(event.target.value)} />
+        ) : (
+          <div className="ryanbot-card-sent">{approval.text}</div>
+        ))}
+      {waiting && (
+        <div className="ryanbot-card-actions">
+          <button
+            type="button"
+            disabled={approval.text !== null && text.trim() === ""}
+            onClick={() => {
+              onError(null);
+              window.timeCenter.approveAssistantCard(approval.id, approval.text === null ? null : text).catch((caught: unknown) => onError(readableError(caught)));
+            }}
+          >
+            Approve
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              onError(null);
+              window.timeCenter.declineAssistantCard(approval.id).catch((caught: unknown) => onError(readableError(caught)));
+            }}
+          >
+            Decline
+          </button>
+        </div>
+      )}
+      {approval.state === "sending" && <div className="muted">Working on it…</div>}
+      {approval.state === "done" && (
+        <div className="ryanbot-card-result ok">
+          ✓ {approval.result ?? "Done."}{" "}
+          {approval.url && (
+            <a href={approval.url} target="_blank" rel="noreferrer">
+              Open
+            </a>
+          )}
+        </div>
+      )}
+      {approval.state === "declined" && <div className="muted">Declined. Nothing was done.</div>}
+      {approval.state === "failed" && <div className="error">Didn't work: {approval.result}</div>}
+    </div>
+  );
+}
+
+/**
+ * RyanBot's scheduled tasks, with their next run, Pause and Delete.
+ * @param props.tasks The tasks.
+ * @param props.onOpen Opens a task's conversation.
+ * @param props.onPause Pauses or resumes one.
+ * @param props.onDelete Deletes one.
+ * @param props.onRunNow Runs one straight away.
+ */
+function Upcoming({
+  tasks,
+  onOpen,
+  onPause,
+  onDelete,
+  onRunNow,
+}: {
+  tasks: AssistantTask[];
+  onOpen: (id: number) => void;
+  onPause: (task: AssistantTask) => void;
+  onDelete: (task: AssistantTask) => void;
+  onRunNow: (task: AssistantTask) => void;
+}) {
+  const name = useBotName();
+  return (
+    <>
+      <h2 className="ryanbot-side-heading">Upcoming</h2>
+      {tasks.length === 0 && <p className="muted ryanbot-side-empty">Ask {name} to do something on a schedule, like "every Friday at 4, list my open tickets".</p>}
+      <ul className="ryanbot-tasks">
+        {tasks.map((task) => (
+          <li key={task.id} className={task.paused ? "paused" : ""}>
+            <button
+              type="button"
+              className="ryanbot-task"
+              disabled={task.conversationId === null}
+              title={task.conversationId === null ? task.prompt : `${task.prompt}\n\nOpen its answers`}
+              onClick={() => task.conversationId !== null && onOpen(task.conversationId)}
+            >
+              <span className="ryanbot-task-title">{task.title}</span>
+              <span className="ryanbot-task-when">
+                {describeSchedule(task.schedule)}
+                {task.paused ? " · paused" : task.nextRunAt === null ? " · finished" : ` · next ${upcomingWhen(task.nextRunAt, Date.now())}`}
+              </span>
+            </button>
+            <span className="ryanbot-task-actions">
+              <button type="button" className="link" onClick={() => onRunNow(task)}>
+                Run now
+              </button>
+              {task.nextRunAt !== null || task.paused ? (
+                <button type="button" className="link" onClick={() => onPause(task)}>
+                  {task.paused ? "Resume" : "Pause"}
+                </button>
+              ) : null}
+              <button type="button" className="link" onClick={() => onDelete(task)}>
+                Delete
+              </button>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+/**
+ * The message box: Enter sends, Shift+Enter starts a new line, and the mic types what you say.
+ * @param props.busy Whether RyanBot is still answering here.
+ * @param props.disabled Whether the box is off (the chat was deleted).
+ * @param props.onSend Sends a message.
+ * @param props.onStop Stops the reply being written, or null when there's no chat yet.
+ * @param props.onError Shows a problem.
+ */
+function Composer({
+  busy,
+  disabled,
+  onSend,
+  onStop,
+  onError,
+}: {
+  busy: boolean;
+  disabled: boolean;
+  onSend: (text: string) => Promise<void>;
+  onStop: (() => void) | null;
+  onError: (message: string | null) => void;
+}) {
+  const name = useBotName();
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const blocked = busy || sending || disabled;
+
+  useEffect(() => {
+    if (!blocked) {
+      box.current?.focus();
+    }
+  }, [blocked]);
+
+  /** Sends what's typed, keeping it in the box if sending fails. */
+  const submit = async () => {
+    const message = text.trim();
+    if (message === "" || blocked) {
+      return;
+    }
+    setSending(true);
+    try {
+      await onSend(message);
+      setText("");
+    } catch (caught) {
+      onError(readableError(caught));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  /** Enter sends; Shift+Enter (or typing in an IME) doesn't. */
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      void submit();
+    }
+  };
+
+  return (
+    <div className="ryanbot-composer">
+      <textarea
+        ref={box}
+        value={text}
+        maxLength={MAX_ASSISTANT_MESSAGE_CHARS}
+        rows={Math.min(8, Math.max(1, text.split("\n").length))}
+        placeholder={busy ? `${name} is answering…` : `Ask ${name} to do something, or ask about your time, calls and TODOs`}
+        disabled={disabled}
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={onKeyDown}
+        aria-label={`Message ${name}`}
+      />
+      <DictationButton disabled={disabled} onError={onError} onText={(heard) => setText((before) => (before.trim() ? `${before.trimEnd()} ${heard}` : heard))} />
+      {busy && onStop ? (
+        <button type="button" className="ryanbot-send" onClick={onStop} aria-label="Stop" title={`Stop ${name}`}>
+          ■
+        </button>
+      ) : (
+        <button type="button" className="ryanbot-send" disabled={blocked || text.trim() === ""} onClick={() => void submit()} aria-label="Send">
+          ↑
+        </button>
+      )}
+    </div>
+  );
+}

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { BackupSettingsInput, BackupStatus } from "../shared/ipc";
+import { BotNameSettings } from "./BotNameSettings";
 import { CalendarSettings } from "./CalendarSettings";
 import { IgnoredAppsEditor } from "./IgnoredAppsEditor";
 import { JiraSettings } from "./JiraSettings";
@@ -77,6 +78,7 @@ export function SettingsScreen() {
 
   return (
     <section>
+      <BotNameSettings />
       <CalendarSettings />
       <MeetingTypeSettings />
       <JiraSettings />

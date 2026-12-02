@@ -9,6 +9,7 @@ import {
   composeChatMessage,
   withTicketLink,
 } from "../../shared/chatMessage";
+import { BOT_NAME_SETTING, readBotName } from "../../shared/botName";
 import type { ChatDestination, ChatDraft, Todo, TodoSent } from "../../shared/ipc";
 import type { ChatApi, ChatPerson, ChatSpace } from "./googleChat";
 import type { TodoAction } from "./todoIpc";
@@ -216,7 +217,7 @@ export async function sendChat(
   }
   const space = await openDestination(deps.chat, destinationId);
   const firstTime = shownFirstTime === true || (await isFirstTime(deps, space.name));
-  await deps.chat.send(space.name, composeChatMessage(body, firstTime));
+  await deps.chat.send(space.name, composeChatMessage(body, firstTime, readBotName(deps.settings.getSetting(BOT_NAME_SETTING))));
   rememberPosted(deps.settings, space.name);
   return { label: `Google Chat · ${space.label}`, url: chatUrl(space) };
 }

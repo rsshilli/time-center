@@ -307,6 +307,14 @@ describe("sendChat", () => {
     expect(chat.send).toHaveBeenCalledWith("spaces/ENG", "🤖 Hi, I'm RyanBot, an AI assistant posting for Ryan. Is it ready?");
   });
 
+  it("should introduce the assistant by the name saved in Settings", async () => {
+    const chat = fakeChat();
+    const settings = memorySettings();
+    settings.setSetting("assistant.name", "Jeeves");
+    await sendChat({ chat, settings }, "space:spaces/ENG", "Is it ready?", true);
+    expect(chat.send).toHaveBeenCalledWith("spaces/ENG", "🤖 Hi, I'm Jeeves, an AI assistant posting for Ryan. Is it ready?");
+  });
+
   it("should open a direct message with someone you've never messaged, including anyone by their email", async () => {
     const chat = fakeChat();
     const sent = await sendChat({ chat, settings: memorySettings() }, "person:sam@example.com", "Hello", true);

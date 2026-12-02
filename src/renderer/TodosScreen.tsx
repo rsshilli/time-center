@@ -4,6 +4,8 @@ import { TODO_SECTIONS, type Todo, type TodoActionInfo, type TodoDialog, type To
 import { readableError } from "./CalendarSettings";
 import { ChatDialog } from "./ChatDialog";
 import { QbdcodeDialog } from "./QbdcodeDialog";
+import { RemindDialog } from "./RemindDialog";
+import { describeReminder, reminderText } from "../shared/reminders";
 import { uniqueSends } from "../shared/sends";
 import { sentUrl } from "./sentUrl";
 import { SprintTickets } from "./SprintTickets";
@@ -32,6 +34,10 @@ export function TodosScreen({ onOpenCall }: TodosScreenProps) {
   const [todos, setTodos] = useState<Todo[] | null>(null);
   const [actions, setActions] = useState<TodoActionInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
+  // The time the list was last sorted into showing and waiting-on-a-reminder items; moved on when one comes due.
+  const [now, setNow] = useState(() => Date.now());
+  // The waiting item whose reminder is being changed from the Reminders fold.
+  const [changing, setChanging] = useState<Todo | null>(null);
 
   const shown = useRef(0);
   const board = useRef<HTMLDivElement | null>(null);
@@ -40,6 +46,7 @@ export function TodosScreen({ onOpenCall }: TodosScreenProps) {
   useEffect(() => {
     /** Reads the list afresh; an editor you're typing in keeps your text (it ignores reloads while focused). */
     const reload = () => {
+      setNow(Date.now());
       void window.timeCenter.getTodos().then(setTodos, (failure: unknown) => setError(readableError(failure)));
     };
     reload();
@@ -59,9 +66,32 @@ export function TodosScreen({ onOpenCall }: TodosScreenProps) {
   }, []);
 
   useEffect(() => {
+    // Shows an item again as soon as its reminder is due, even with the window left open on this tab: reading the
+    // list brings due items back first (to the top of their section, with the notification), so it's read afresh.
+    const next = Math.min(...(todos ?? []).flatMap((todo) => (todo.doneAt === null && todo.remindAt !== null && todo.remindAt > now ? [todo.remindAt] : [])));
+    if (!Number.isFinite(next)) {
+      return undefined;
+    }
+    /** Reads the list after a reminder came due. */
+    const reread = () => {
+      void window.timeCenter.getTodos().then(
+        (list) => {
+          setNow(Date.now());
+          setTodos(list);
+        },
+        (failure: unknown) => setError(readableError(failure)),
+      );
+    };
+    // Capped so a far-off reminder doesn't overflow the timer (it waits at most 24 days).
+    const timer = setTimeout(reread, Math.min(Math.max(0, next - Date.now()) + 500, 2 ** 31 - 1));
+    return () => clearTimeout(timer);
+  }, [todos, now]);
+
+  useEffect(() => {
     /** Writes it down if the board shows fewer items than it holds, once per different shortfall. */
     const check = () => {
-      const held = (todos ?? []).filter((todo) => todo.doneAt === null).length;
+      // The same items the board draws (sorted by `now`), so a reminder coming due isn't counted as a missing row.
+      const held = (todos ?? []).filter((todo) => todo.doneAt === null && !isWaiting(todo, now)).length;
       const rows = [...(board.current?.querySelectorAll<HTMLElement>(".todo-row") ?? [])];
       const report = describeMissingRows(held, rows.length, rows.filter((row) => row.getBoundingClientRect().height > 0).length);
       if (report && report !== lastReport.current && document.visibilityState === "visible") {
@@ -72,7 +102,7 @@ export function TodosScreen({ onOpenCall }: TodosScreenProps) {
     check();
     const timer = setInterval(check, BOARD_CHECK_MS);
     return () => clearInterval(timer);
-  }, [todos]);
+  }, [todos, now]);
 
   /**
    * Runs a change and shows the list it answers with, or the reason it failed.
@@ -98,7 +128,8 @@ export function TodosScreen({ onOpenCall }: TodosScreenProps) {
   if (!todos) {
     return error ? <p className="error">{error}</p> : null;
   }
-  const open = todos.filter((todo) => todo.doneAt === null);
+  const open = todos.filter((todo) => todo.doneAt === null && !isWaiting(todo, now));
+  const waiting = todos.filter((todo) => todo.doneAt === null && isWaiting(todo, now)).sort((a, b) => (a.remindAt ?? 0) - (b.remindAt ?? 0));
   const done = todos.filter((todo) => todo.doneAt !== null);
   shown.current = todos.length;
 
@@ -114,6 +145,35 @@ export function TodosScreen({ onOpenCall }: TodosScreenProps) {
       <div ref={board}>
         <TodoBoard todos={open} actions={actions} update={update} onOpenCall={onOpenCall} />
       </div>
+      {waiting.length > 0 && (
+        <details className="todo-reminders">
+          <summary>Reminders ({waiting.length})</summary>
+          <ul className="todo-reminder-list">
+            {waiting.map((todo) => (
+              <li key={`${todo.id}-waiting`}>
+                <span className="todo-reminder-text">{reminderText(todo.markdown)}</span>
+                <span className="muted">{describeReminder(todo.remindAt ?? now)}</span>
+                <button type="button" className="secondary" onClick={() => setChanging(todo)}>
+                  Change…
+                </button>
+                <button type="button" className="secondary" onClick={() => void update(() => window.timeCenter.remindTodo(todo.id, null))}>
+                  Bring back now
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {changing && (
+        <RemindDialog
+          current={changing.remindAt}
+          remind={async (at) => {
+            const list = await window.timeCenter.remindTodo(changing.id, at);
+            await update(async () => list);
+          }}
+          onClose={() => setChanging(null)}
+        />
+      )}
       {done.length > 0 && (
         <details className="todo-done">
           <summary>
@@ -131,6 +191,16 @@ export function TodosScreen({ onOpenCall }: TodosScreenProps) {
       )}
     </section>
   );
+}
+
+/**
+ * Whether an item is hidden, waiting on "Remind me later".
+ * @param todo The item.
+ * @param now The time now.
+ * @returns Whether its reminder is still to come.
+ */
+export function isWaiting(todo: Todo, now: number): boolean {
+  return todo.remindAt !== null && todo.remindAt > now;
 }
 
 /** The props every row and list gets. */
@@ -488,6 +558,15 @@ function TodoRow({ todo, actions, update, onOpenCall, drag, showSection }: RowPr
           onClose={() => setDialog(null)}
         />
       )}
+      {dialog === "remind" && (
+        <RemindDialog
+          remind={async (at) => {
+            const list = await window.timeCenter.remindTodo(todo.id, at);
+            await update(async () => list);
+          }}
+          onClose={() => setDialog(null)}
+        />
+      )}
       {dialog === "chat" && (
         <ChatDialog
           listTickets={() => window.timeCenter.chatTickets(todo.id)}
@@ -495,6 +574,10 @@ function TodoRow({ todo, actions, update, onOpenCall, drag, showSection }: RowPr
           find={(query) => window.timeCenter.findChatPeople(query)}
           send={async (destinationId, body, shownFirstTime) => {
             const list = await window.timeCenter.sendChat(todo.id, destinationId, body, shownFirstTime);
+            await update(async () => list);
+          }}
+          remind={async (at) => {
+            const list = await window.timeCenter.remindTodo(todo.id, at);
             await update(async () => list);
           }}
           onClose={() => setDialog(null)}

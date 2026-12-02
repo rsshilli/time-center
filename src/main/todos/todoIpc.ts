@@ -18,6 +18,7 @@ import {
   type TodoSource,
 } from "../../shared/ipc";
 import type { ChatTicket } from "../../shared/chatMessage";
+import { isReminderTime } from "../../shared/reminders";
 import { assertMoment, assertRowId } from "../ipcHandlers";
 import type { TicketHandoffApi } from "./ticketHandoff";
 import type { TodoStore } from "./TodoStore";
@@ -66,6 +67,8 @@ export interface TodoIpcDependencies {
   };
   /** Sending your sprint's Jira tickets to Cowork or QbDCode. */
   tickets: TicketHandoffApi;
+  /** Brings back items whose reminder is due, telling you about each. */
+  bringBackDue(): void;
   now(): number;
 }
 
@@ -76,7 +79,12 @@ export interface TodoIpcDependencies {
  */
 export function registerTodoIpc(deps: TodoIpcDependencies): void {
   const list = () => deps.store.listTodos();
-  ipcMain.handle(IPC.getTodos, list);
+  ipcMain.handle(IPC.getTodos, () => {
+    // Due reminders come back (with their notification) before the list is read, so a window asking for the list
+    // at a reminder's time gets the item at the top of its section rather than in its old place.
+    deps.bringBackDue();
+    return list();
+  });
   ipcMain.handle(IPC.addTodo, (_event, todo: unknown) => {
     deps.store.addTodo(assertNewTodo(todo), deps.now());
     return list();
@@ -102,6 +110,10 @@ export function registerTodoIpc(deps: TodoIpcDependencies): void {
   });
   ipcMain.handle(IPC.clearDoneTodos, () => {
     deps.store.clearDone();
+    return list();
+  });
+  ipcMain.handle(IPC.remindTodo, (_event, id: unknown, at: unknown) => {
+    deps.store.setReminder(assertRowId(id), assertReminder(at, deps.now()));
     return list();
   });
   ipcMain.handle(IPC.getTodoActions, () => describeActions(deps.actions()));
@@ -242,6 +254,22 @@ export function assertLayout(value: unknown): TodoLayout {
     checked[section] = ids.map(assertRowId);
   }
   return checked;
+}
+
+/**
+ * Checks a "Remind me later" time sent by the window.
+ * @param value What it sent: a time, or null to bring the item back now.
+ * @param now The time now.
+ * @returns The time, or null.
+ */
+export function assertReminder(value: unknown, now: number): number | null {
+  if (value === null) {
+    return null;
+  }
+  if (typeof value !== "number" || !isReminderTime(value, now)) {
+    throw new Error("Pick a reminder time in the future, within five years.");
+  }
+  return value;
 }
 
 /**

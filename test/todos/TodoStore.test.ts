@@ -37,7 +37,7 @@ describe("TodoStore", () => {
     const id = add("**Second**", "personal", NOW + MIN);
 
     expect(texts()).toEqual(["**Second**", "First"]);
-    expect(todos.getTodo(id)).toEqual({ id, markdown: "**Second**", section: "personal", createdAt: NOW + MIN, doneAt: null, source: null, sent: [] });
+    expect(todos.getTodo(id)).toEqual({ id, markdown: "**Second**", section: "personal", createdAt: NOW + MIN, doneAt: null, source: null, sent: [], remindAt: null });
   });
 
   it("should keep the call an item came from, and the title and time once the call is deleted", () => {
@@ -132,5 +132,51 @@ describe("TodoStore", () => {
       ["Claude Cowork", NOW + 3 * MIN],
     ]);
     expect(() => todos.addSent(999, { action: "jira", label: "QI-3", url: null, at: NOW })).toThrow(/no longer/);
+  });
+
+  it("should keep a reminder's time, and bring the item back to the top of its section only once it's due", () => {
+    const later = add("Later");
+    add("Middle");
+    add("Top");
+    todos.setReminder(later, NOW + 60 * MIN);
+    expect(todos.getTodo(later)?.remindAt).toBe(NOW + 60 * MIN);
+
+    expect(todos.bringBackDue(NOW + 59 * MIN)).toEqual([]);
+    expect(todos.getTodo(later)?.remindAt).toBe(NOW + 60 * MIN);
+
+    expect(todos.bringBackDue(NOW + 60 * MIN).map((todo) => [todo.markdown, todo.remindAt])).toEqual([["Later", null]]);
+    expect(inSection("work")).toEqual(["Later", "Top", "Middle"]);
+    expect(todos.bringBackDue(NOW + 61 * MIN)).toEqual([]);
+  });
+
+  it("should let a drag leave out items waiting on a reminder, but not items that are showing", () => {
+    const hidden = add("Hidden");
+    const a = add("A");
+    const b = add("B");
+    todos.setReminder(hidden, NOW + 60 * MIN);
+    todos.arrange({ work: [a, b], personal: [] });
+    expect(inSection("work").filter((text) => text !== "Hidden")).toEqual(["A", "B"]);
+    expect(() => todos.arrange({ work: [a], personal: [] })).toThrow(/changed/);
+  });
+
+  it("should bring an item back now when its reminder is cleared, and refuse reminders on done or missing items", () => {
+    const id = add("Snoozed");
+    add("Other");
+    todos.setReminder(id, NOW + 60 * MIN);
+    todos.setReminder(id, null);
+    expect(todos.getTodo(id)?.remindAt).toBeNull();
+    expect(inSection("work")).toEqual(["Snoozed", "Other"]);
+
+    todos.setDone(id, true, NOW);
+    expect(() => todos.setReminder(id, NOW + MIN)).toThrow(/no longer/);
+    expect(() => todos.setReminder(999, NOW + MIN)).toThrow(/no longer/);
+  });
+
+  it("should drop a reminder when its item is ticked done", () => {
+    const id = add("Snoozed");
+    todos.setReminder(id, NOW + 60 * MIN);
+    todos.setDone(id, true, NOW);
+    expect(todos.getTodo(id)?.remindAt).toBeNull();
+    expect(todos.bringBackDue(NOW + 61 * MIN)).toEqual([]);
   });
 });
