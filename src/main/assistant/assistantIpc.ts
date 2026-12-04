@@ -60,7 +60,7 @@ export function registerAssistantIpc(deps: AssistantIpcDependencies): void {
     }
     bot.undo(assertRowId(messageId), index);
   });
-  ipcMain.handle(IPC.approveAssistantCard, (_event, id: unknown, text: unknown) => bot.approve(assertRowId(id), text));
+  ipcMain.handle(IPC.approveAssistantCard, (_event, id: unknown, text: unknown, always: unknown) => bot.approve(assertRowId(id), text, always === true));
   ipcMain.handle(IPC.declineAssistantCard, (_event, id: unknown) => bot.decline(assertRowId(id)));
   ipcMain.handle(IPC.listAssistantTasks, () => store.listTasks());
   ipcMain.handle(IPC.setAssistantTaskPaused, (_event, id: unknown, paused: unknown) => {

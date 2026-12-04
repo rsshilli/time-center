@@ -7,6 +7,7 @@ import {
   BrowserWindow,
   Notification,
   app,
+  clipboard,
   desktopCapturer,
   dialog,
   powerMonitor,
@@ -44,6 +45,12 @@ import { AssistantStore } from "./assistant/AssistantStore";
 import { carryOutApproval } from "./assistant/approvals";
 import { registerAssistantIpc } from "./assistant/assistantIpc";
 import { RyanBot } from "./assistant/RyanBot";
+import { ClaudeAgent, macAgentDeps } from "./assistant/ClaudeAgent";
+import { McpServer } from "./assistant/McpServer";
+import { TOOLS } from "./assistant/assistantTools";
+import { Workspace } from "./assistant/workspace";
+import { ryanBotAction } from "./assistant/ryanBotAction";
+import { museAction } from "./todos/museAction";
 import { AttachmentStore } from "./assistant/AttachmentStore";
 import { shrinkImage } from "./assistant/shrinkImage";
 import { BOT_NAME_SETTING, readBotName } from "../shared/botName";
@@ -386,7 +393,18 @@ async function main(): Promise<void> {
   reminders.start();
   registerTodoIpc({
     store: todoStore,
-    actions: () => [...handoffActions(handoff), chatAction(chatHandoff), remindAction()],
+    actions: () => [
+      ryanBotAction({
+        bot: ryanBot,
+        name: botName,
+        callTranscript: handoff.callTranscript,
+        show: (conversationId) => windows.show("ryanbot", String(conversationId)),
+      }),
+      museAction({ callTranscript: handoff.callTranscript, run: handoff.run, copy: (text) => clipboard.writeText(text) }),
+      ...handoffActions(handoff),
+      chatAction(chatHandoff),
+      remindAction(),
+    ],
     chat: {
       tickets: (todo) => listChatTickets(chatHandoff, todo),
       draft: (todo, ask) => draftChat(chatHandoff, todo, ask),
@@ -420,9 +438,12 @@ async function main(): Promise<void> {
       window.webContents.send(IPC.assistantChanged, conversationId);
     }
   };
+  const ryanBotTools = new McpServer(TOOLS.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.input_schema })));
   const ryanBot = new RyanBot({
     store: assistantStore,
-    model: opus,
+    agent: new ClaudeAgent(macAgentDeps(() => opus.launch(), () => opus.forgetLogin())),
+    mcp: ryanBotTools,
+    workspace: new Workspace(join(homedir(), "RyanBot")),
     tools: {
       todos: todoStore,
       tasks: assistantStore,
@@ -538,6 +559,7 @@ async function main(): Promise<void> {
     scheduler.stop();
     reminders.stop();
     tasks.stop();
+    ryanBotTools.close();
     if (scheduler.isRunning()) {
       // Closing the database under a running backup would leave it half-recorded, so wait for it.
       event.preventDefault();

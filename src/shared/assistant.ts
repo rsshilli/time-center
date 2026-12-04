@@ -32,8 +32,8 @@ export interface AssistantStep {
   index: number;
 }
 
-/** What an approval card would do once you press Approve. */
-export type ApprovalKind = "chat" | "move-ticket" | "jira-draft";
+/** What an approval card would do once you press Approve; "permission" lets a Claude Code tool call go ahead. */
+export type ApprovalKind = "chat" | "move-ticket" | "jira-draft" | "permission";
 
 /** Where an approval card is up to. */
 export type ApprovalState = "waiting" | "sending" | "done" | "declined" | "failed";
@@ -53,6 +53,8 @@ export interface AssistantApproval {
   url: string | null;
   /** For a Chat message, whether it's the first post there, so the card previews the introduction added to it. */
   firstTime: boolean;
+  /** For an Allow card, whether it offers "Always allow in this chat" (connector tools only). */
+  canAlways: boolean;
 }
 
 /** One turn shown in a conversation: something you said, or RyanBot's reply with what it did. */

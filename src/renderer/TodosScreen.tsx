@@ -508,6 +508,13 @@ function TodoRow({ todo, actions, update, onOpenCall, drag, showSection }: RowPr
             )}
             {uniqueSends(todo.sent).map((sent) => {
               const url = sentUrl(sent);
+              if (url?.startsWith("#/")) {
+                return (
+                  <a key={`${sent.action}-${sent.at}`} className="todo-sent" href={url}>
+                    {sent.label} →
+                  </a>
+                );
+              }
               return url ? (
                 <a
                   key={`${sent.action}-${sent.at}`}

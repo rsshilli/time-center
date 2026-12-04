@@ -87,11 +87,7 @@ export class ClaudeCode implements HaikuClient {
    */
   async invoke(body: object, options: { signal?: AbortSignal } = {}): Promise<unknown> {
     const request = body as MessagesBody;
-    const binary = this.deps.findBinary();
-    if (!binary) {
-      throw new Error("Claude Code isn't installed on this Mac. Install it from claude.com/claude-code and sign in, then try again.");
-    }
-    const folder = await (this.login ??= this.findLogin(binary));
+    const { binary, folder } = await this.launch();
     const forced = forcedTool(request);
     const schema = forced ? forced.input_schema : request.tools?.length ? TOOL_ANSWER_SCHEMA : null;
     // Pictures and PDFs can only go in as Claude Code's streamed input, one JSON message per line.
@@ -111,6 +107,24 @@ export class ClaudeCode implements HaikuClient {
       }
       throw error;
     }
+  }
+
+  /**
+   * Finds the claude program and a signed-in login folder, for a run started elsewhere (RyanBot's agent).
+   * @returns The program and the login folder.
+   */
+  async launch(): Promise<{ binary: string; folder: string }> {
+    const binary = this.deps.findBinary();
+    if (!binary) {
+      throw new Error("Claude Code isn't installed on this Mac. Install it from claude.com/claude-code and sign in, then try again.");
+    }
+    const folder = await (this.login ??= this.findLogin(binary));
+    return { binary, folder };
+  }
+
+  /** Forgets the login found, after a run says it's signed out, so the next run looks again. */
+  forgetLogin(): void {
+    this.login = null;
   }
 
   /** @returns Which login answers, for Settings. */

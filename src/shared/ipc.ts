@@ -886,8 +886,9 @@ export interface TimeCenterApi {
   deleteAssistantConversation(conversationId: number): Promise<void>;
   /** Takes back a change RyanBot made to your TODOs or tasks. */
   undoAssistantStep(messageId: number, index: number): Promise<void>;
-  /** Carries out an approval card, with the message as you edited it. */
-  approveAssistantCard(approvalId: number, text: string | null): Promise<void>;
+  /** Carries out an approval card, with the message as you edited it; for an Allow card, always also allows that tool
+   * for the rest of the chat. */
+  approveAssistantCard(approvalId: number, text: string | null, always?: boolean): Promise<void>;
   declineAssistantCard(approvalId: number): Promise<void>;
   /** RyanBot's scheduled tasks. */
   listAssistantTasks(): Promise<AssistantTask[]>;

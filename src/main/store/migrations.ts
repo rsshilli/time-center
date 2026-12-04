@@ -359,4 +359,9 @@ export const MIGRATIONS: readonly string[] = [
     created_at TEXT NOT NULL
   );
   `,
+  `
+  -- RyanBot runs as a Claude Code agent: each conversation carries on its Claude Code session, which holds the full
+  -- history (tool calls included). NULL starts a new session, given a short transcript of the chat so far.
+  ALTER TABLE assistant_conversations ADD COLUMN session_id TEXT;
+  `,
 ];

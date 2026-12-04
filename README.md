@@ -18,12 +18,27 @@ which Claude reads for action items. A TODO you hand to Claude (a Cowork task or
 ## What it does
 
 - **RyanBot tab.** The first tab (rename the assistant under Settings → Assistant; the tab, menu bar item,
-  notifications and its Google Chat introduction all follow): a chat with Claude Opus 5.5 that can use Time Center's data. Ask it how you
-  spent your time ("how much time did I spend in meetings this week?"), what was said on your calls, what's on
-  your calendar or your sprint, or ask it to add, change, tick off or snooze TODOs. Changes to your own TODOs
-  happen straight away and each shows under the reply with **Undo**. Anything other people would see (a Google
-  Chat message, moving a Jira ticket, drafting a Jira ticket in Claude Desktop) waits on a card until you
-  press **Approve**; a Chat message can be edited on the card first. Ask it to do something on a schedule
+  notifications and its Google Chat introduction all follow): an assistant that does things on your Mac, like
+  Claude Desktop. Each reply is a Claude Code agent (Claude Opus) running with your permissions: it can run
+  commands, read and edit files anywhere in your home folder, search and read the web, drive a browser, and use
+  the accounts connected to your Claude login (Gmail, Google Calendar and Drive, Jira, Zoom and more), as well as
+  Time Center's own data. Ask it how you spent your time ("how much time did I spend in meetings this week?"),
+  what was said on your calls, what's on your calendar or your sprint, to add, change, tick off or snooze TODOs,
+  or to do a job on the Mac ("uninstall JetBrains Toolbox"). Looking things up just happens, except reading
+  places that hold passwords and keys (`~/.ssh`, `~/.aws`, `.env` files, the Keychain, browser profiles), which
+  asks first. Anything that changes something (a command that writes or deletes, editing a file, sending an
+  email, clicking in the browser) shows an **Allow** card with the exact command or change: **Allow** or
+  **Don't allow**, and for an account action such as sending an email also **Always allow in this chat** (that
+  one action, until Time Center quits; commands and file edits always ask). A scheduled run can't press Allow,
+  so it never changes anything. Each step it took shows as a line under the reply.
+  Changes to your own TODOs happen straight away and each shows with **Undo**. A Google Chat message, moving a
+  Jira ticket or drafting one in Claude Desktop waits on a card until you press **Approve**; a Chat message can
+  be edited on the card first. **Its personality and memory** are Markdown files in `~/RyanBot`, in the style of
+  OpenClaw: `SOUL.md` (who it is), `IDENTITY.md`, `USER.md` (what it knows about you), `AGENTS.md` (how it works),
+  `TOOLS.md` (notes about this Mac), `MEMORY.md` (long-term memory) and `memory/YYYY-MM-DD.md` daily notes. They
+  are written once with starting text and never overwritten; every chat starts by reading them, RyanBot keeps
+  its notes up to date itself without asking (changing `SOUL.md` or `AGENTS.md` shows an Allow card), and you
+  can edit them too. Ask it to do something on a schedule
   ("every weekday at 5 PM, sum up my day") and it lists the task under **Upcoming**, runs it on time in its own
   chat, and shows the answer as a Mac notification you can click. A run missed while the Mac was asleep or the
   app was closed happens once, as soon as it can. Past chats are listed down the side; the mic button types what
@@ -192,6 +207,10 @@ to create the ticket. "Claude Cowork · Jira draft" then shows under the item.
 
 ### Handing a TODO to Claude
 
+A TODO's ⋯ → **Send to RyanBot** (the name from Settings → Assistant) starts a new RyanBot chat at once with
+"Help me get this done", the item and its number, and the call it came from, then opens that chat. The item
+shows a **RyanBot chat →** link back to it.
+
 A TODO's ⋯ → **Start a Claude Cowork task** opens a new Cowork task in Claude Desktop with the item filled in.
 The item then shows a **Claude Cowork ↗** link back to Cowork, where the task is in the list down the side
 (Claude Desktop doesn't say which task it became, so the link can't open that one task directly).
@@ -231,7 +250,11 @@ and audio aren't included.
 Every AI feature runs on your Claude subscription (Pro, Max, Team or Enterprise), through
 [Claude Code](https://claude.com/claude-code) on this Mac, so there's no API bill and no AWS keys:
 
-- **RyanBot.** Claude Opus, on the RyanBot tab.
+- **RyanBot.** Claude Opus, on the RyanBot tab, as a full Claude Code agent: Claude Code's own tools, the
+  connectors on your claude.ai account and a Playwright browser (started with `npx`, so Node must be installed),
+  plus Time Center's tools through a small server inside the app on 127.0.0.1. Each chat carries on its own
+  Claude Code session. A scheduled run can look things up but is refused any change, since nobody is there to
+  press Allow.
 - **Meeting types.** Under **Settings → Meeting types**, Claude Haiku labels each meeting as a one-on-one, a
   daily stand-up, management, an architecture or product review, a customer call, or other. It sends only the
   meeting's title and attendee list.
@@ -242,7 +265,9 @@ Every AI feature runs on your Claude subscription (Pro, Max, Team or Enterprise)
 - **Chat messages.** Claude Opus picks who a TODO's Google Chat message goes to and writes it.
 
 Install Claude Code and sign in once (run `claude` in Terminal). Time Center finds the signed-in login itself,
-including QbDCode's per-account logins, and runs Claude Code with its own tools, plugins and settings switched off.
+including QbDCode's per-account logins. For everything except RyanBot it runs Claude Code with its own tools,
+plugins and settings switched off; RyanBot keeps the tools and connectors but still skips your settings files,
+hooks, plugins and `CLAUDE.md`.
 Each answer counts toward your plan's usage limits; when a limit is reached, answers fail until it resets.
 
 ## Where your data lives
@@ -256,7 +281,7 @@ All in `~/Library/Application Support/Time Center/`:
 | `recordings/` | One `.m4a` per call, kept 30 days |
 | `models/` | The Whisper speech model |
 
-To start over, quit the app and delete that folder.
+To start over, quit the app and delete that folder. RyanBot's personality and memory files are in `~/RyanBot`.
 
 ## Developing
 

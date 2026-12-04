@@ -41,7 +41,7 @@ export interface StoredMessage {
 export type ContentBlock = { type: string } & Record<string, unknown>;
 
 /** An approval as saved, with what Approve needs to carry it out. */
-export interface StoredApproval extends Omit<AssistantApproval, "firstTime"> {
+export interface StoredApproval extends Omit<AssistantApproval, "firstTime" | "canAlways"> {
   conversationId: number;
   messageId: number;
   payload: Record<string, unknown>;
@@ -91,6 +91,25 @@ export class AssistantStore {
   getConversation(id: number): AssistantConversation | null {
     const row = this.db.prepare("SELECT * FROM assistant_conversations WHERE id = ?").get(id) as Record<string, unknown> | undefined;
     return row ? toConversation(row) : null;
+  }
+
+  /**
+   * The Claude Code session a conversation carries on.
+   * @param id The conversation.
+   * @returns The session id, or null for a new one.
+   */
+  getSessionId(id: number): string | null {
+    const row = this.db.prepare("SELECT session_id FROM assistant_conversations WHERE id = ?").get(id) as { session_id: string | null } | undefined;
+    return row?.session_id ?? null;
+  }
+
+  /**
+   * Records (or, with null, forgets) the Claude Code session a conversation carries on.
+   * @param id The conversation.
+   * @param sessionId The session.
+   */
+  setSessionId(id: number, sessionId: string | null): void {
+    this.db.prepare("UPDATE assistant_conversations SET session_id = ? WHERE id = ?").run(sessionId, id);
   }
 
   /**
@@ -244,6 +263,10 @@ export class AssistantStore {
     this.db
       .prepare("UPDATE assistant_approvals SET state = 'failed', result = ? WHERE state = 'sending'")
       .run("Time Center closed while this was being done. Check whether it went through before asking again.");
+    // A permission card belongs to a Claude Code run that ended with the app, so it can't be answered any more.
+    this.db
+      .prepare("UPDATE assistant_approvals SET state = 'failed', result = ?, reported = 1 WHERE state = 'waiting' AND kind = 'permission'")
+      .run("Time Center closed before you answered, so it wasn't done.");
   }
 
   /**

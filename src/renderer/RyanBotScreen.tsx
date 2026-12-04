@@ -395,12 +395,68 @@ function inline(runs: Inline[]): ReactNode[] {
 }
 
 /**
- * Something RyanBot wants to do that others would see: what it is, the message (editable), and Approve or
- * Decline; afterwards, how it went.
+ * A card under RyanBot's reply: an Allow card for a step on the Mac, or an approval card for something others would see.
  * @param props.approval The card.
  * @param props.onError Shows a problem.
  */
 function ApprovalCard({ approval, onError }: { approval: AssistantApproval; onError: (message: string | null) => void }) {
+  if (approval.kind === "permission") {
+    return <PermissionCard approval={approval} onError={onError} />;
+  }
+  return <ActionCard approval={approval} onError={onError} />;
+}
+
+/**
+ * Something RyanBot wants to do on the Mac or in your accounts (run a command, edit a file, send an email), waiting
+ * for Allow: what it is, the exact command or change, and Allow, Don't allow, and for a connector tool (send an email,
+ * create an event) Always allow in this chat. Commands, file edits and clicks never offer "always": each is different.
+ * @param props.approval The card.
+ * @param props.onError Shows a problem.
+ */
+function PermissionCard({ approval, onError }: { approval: AssistantApproval; onError: (message: string | null) => void }) {
+  const waiting = approval.state === "waiting";
+  /** Sends your answer. */
+  const answer = (allow: boolean, always = false) => {
+    onError(null);
+    const sent = allow ? window.timeCenter.approveAssistantCard(approval.id, null, always) : window.timeCenter.declineAssistantCard(approval.id);
+    sent.catch((caught: unknown) => onError(readableError(caught)));
+  };
+  return (
+    <div className={`ryanbot-card permission ${approval.state}`}>
+      <div className="ryanbot-card-title">
+        {waiting ? "Allow? " : ""}
+        {approval.title}
+      </div>
+      {approval.text !== null && approval.text !== "" && <pre className="ryanbot-card-code">{approval.text}</pre>}
+      {waiting && (
+        <div className="ryanbot-card-actions">
+          <button type="button" onClick={() => answer(true)}>
+            Allow
+          </button>
+          {approval.canAlways && (
+            <button type="button" className="secondary" onClick={() => answer(true, true)} title="Don't ask again for this tool in this chat until Time Center restarts">
+              Always allow in this chat
+            </button>
+          )}
+          <button type="button" className="secondary" onClick={() => answer(false)}>
+            Don't allow
+          </button>
+        </div>
+      )}
+      {approval.state === "done" && <div className="ryanbot-card-result ok">✓ {approval.result ?? "Allowed."}</div>}
+      {approval.state === "declined" && <div className="muted">Not allowed. Nothing was done.</div>}
+      {approval.state === "failed" && <div className="muted">{approval.result}</div>}
+    </div>
+  );
+}
+
+/**
+ * A Chat message, Jira move or Jira draft RyanBot wants to make: what it is, the message (editable), and Approve or
+ * Decline; afterwards, how it went.
+ * @param props.approval The card.
+ * @param props.onError Shows a problem.
+ */
+function ActionCard({ approval, onError }: { approval: AssistantApproval; onError: (message: string | null) => void }) {
   const name = useBotName();
   const [text, setText] = useState(approval.text ?? "");
   const waiting = approval.state === "waiting";
