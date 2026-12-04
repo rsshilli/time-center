@@ -45,6 +45,31 @@ describe("GoogleChat", () => {
     expect(await new GoogleChat({ readLogin: () => ({ ...login, user_id: "" }), fetch: mine, now: () => 0 }).hasBotPosted("spaces/A")).toBe(false);
   });
 
+  it("should read a space's messages oldest first, naming each sender and you, since the time asked", async () => {
+    const fetch = fakeFetch({
+      "/messages?": {
+        messages: [
+          { createTime: "2026-12-03T15:05:00Z", text: "Sounds good", sender: { name: "users/111" }, thread: { name: "spaces/A/threads/t1" } },
+          { createTime: "2026-12-03T15:00:00Z", text: "Can you review the doc?", sender: { name: "users/222" }, attachment: [{ contentName: "levels.pdf" }] },
+        ],
+      },
+      "/members?": { memberships: [{ member: { name: "users/222", displayName: "Nate Mason" } }, { member: { name: "users/111", displayName: "Ryan" } }] },
+    });
+    const chat = new GoogleChat({ readLogin: () => login, fetch, now: () => 0 });
+
+    const messages = await chat.readMessages("spaces/A", Date.parse("2026-12-01T00:00:00Z"), 50);
+
+    expect(messages).toEqual([
+      { at: Date.parse("2026-12-03T15:00:00Z"), sender: "Nate Mason", text: "Can you review the doc? [attached levels.pdf]", thread: null },
+      { at: Date.parse("2026-12-03T15:05:00Z"), sender: "Ryan (you)", text: "Sounds good", thread: "spaces/A/threads/t1" },
+    ]);
+    const asked = new URL(String(fetch.mock.calls.find(([url]) => String(url).includes("/messages?"))![0]));
+    expect(asked.searchParams.get("filter")).toBe('createTime > "2026-12-01T00:00:00.000Z"');
+    expect(asked.searchParams.get("orderBy")).toBe("createTime desc");
+    expect(asked.searchParams.get("pageSize")).toBe("50");
+    await expect(chat.readMessages("spaces/A/../x", 0, 5)).rejects.toThrow(/isn't a Google Chat space/);
+  });
+
   it("should refresh the token once and retry when Google says it's no longer valid", async () => {
     let calls = 0;
     const fetch = vi.fn(async (url: string | URL | Request) => {

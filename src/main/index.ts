@@ -25,6 +25,7 @@ import { MeetingJoiner, openInChrome } from "./calendar/MeetingJoiner";
 import { ClaudeCode } from "./calendar/ClaudeCode";
 import { chatAction, draftChat, findChatPeople, listChatTickets, sendChat } from "./todos/chatHandoff";
 import { GoogleChat, readChatLogin } from "./todos/googleChat";
+import { readChat } from "./assistant/chatReader";
 import { MeetingTyper } from "./calendar/MeetingTyper";
 import { registerMeetingTypeIpc } from "./calendar/meetingTypeIpc";
 import type { CalendarEvent } from "./calendar/meetingLinks";
@@ -454,6 +455,7 @@ async function main(): Promise<void> {
       ticketMoves: (key) => listTicketMoves(jira, key),
       findChat: (query) => findChatPeople(chatHandoff, query),
       chatUnavailable: () => chatHandoff.chat.unavailable(),
+      readChat: (request) => readChat(chatHandoff.chat, request, Date.now()),
       now: () => Date.now(),
     },
     carryOut: (approval, text) =>

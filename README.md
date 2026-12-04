@@ -23,7 +23,9 @@ which Claude reads for action items. A TODO you hand to Claude (a Cowork task or
   commands, read and edit files anywhere in your home folder, search and read the web, drive a browser, and use
   the accounts connected to your Claude login (Gmail, Google Calendar and Drive, Jira, Zoom and more), as well as
   Time Center's own data. Ask it how you spent your time ("how much time did I spend in meetings this week?"),
-  what was said on your calls, what's on your calendar or your sprint, to add, change, tick off or snooze TODOs,
+  what was said on your calls, what's on your calendar or your sprint, what someone said in Google Chat ("see my
+  convo with Nathaniel, did he reply?" — it reads your direct messages, group chats and rooms with the Google
+  sign-in QbDCode already has, without a card), to add, change, tick off or snooze TODOs,
   or to do a job on the Mac ("uninstall JetBrains Toolbox"). Looking things up just happens, except reading
   places that hold passwords and keys (`~/.ssh`, `~/.aws`, `.env` files, the Keychain, browser profiles), which
   asks first. Anything that changes something (a command that writes or deletes, editing a file, sending an

@@ -40,6 +40,7 @@ describe.skipIf(process.env.RYANBOT_LIVE !== "1")("RyanBot live", () => {
       ticketMoves: async () => [],
       findChat: async () => [],
       chatUnavailable: () => "not in the test",
+      readChat: async () => "not in the test",
       now: () => Date.now(),
     };
     bot = new RyanBot({

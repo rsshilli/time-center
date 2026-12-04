@@ -643,7 +643,7 @@ export function systemPrompt(now: number, name: string, dir: string, todayNotes:
     "- Run shell commands, read and edit files anywhere in his home folder, search and read the web.",
     "- Use his connected accounts: Gmail, Google Calendar, Drive, Docs, Sheets, Slides, Jira and Confluence, Zoom, HubSpot and more. Their tools are deferred: find them with ToolSearch (e.g. \"gmail search\").",
     "- Drive a web browser with the Playwright browser tools (its own browser window, not his logged-in one).",
-    `- Time Center's own tools (mcp__${SERVER_NAME}__*): his TODOs and reminders, his tracked time and window titles (work_log), his call transcripts (ask_calls), meetings, his Jira sprint, Google Chat messages, and scheduled tasks.`,
+    `- Time Center's own tools (mcp__${SERVER_NAME}__*): his TODOs and reminders, his tracked time and window titles (work_log), his call transcripts (ask_calls), meetings, his Jira sprint, his Google Chat (read_chat reads his direct messages, group chats and rooms; send_chat_message proposes a message), and scheduled tasks.`,
     "Never guess at his data: if a tool can tell you, call it. Call several tools at once when they don't depend on each other.",
     "",
     "## Asking first",

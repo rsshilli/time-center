@@ -103,6 +103,7 @@ describe("RyanBot", () => {
         ticketMoves: async () => [],
         findChat: async () => [{ id: "person:jane@example.com", label: "Jane Doe (direct message)", firstTime: false }],
         chatUnavailable: () => null,
+        readChat: async () => "No messages.",
         now: () => NOW,
       } satisfies ToolDeps,
       carryOut,

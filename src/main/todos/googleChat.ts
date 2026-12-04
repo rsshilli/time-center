@@ -271,6 +271,60 @@ export class GoogleChat implements ChatApi {
   }
 
   /**
+   * Reads a space's recent messages, each with who wrote it by name. Uses the read permission QbDCode's sign-in
+   * already has (chat.messages.readonly).
+   * @param space e.g. "spaces/AAAA".
+   * @param since The earliest time to read from, in milliseconds.
+   * @param limit The most messages read: the newest ones when there are more.
+   * @returns The messages, oldest first.
+   */
+  async readMessages(space: string, since: number, limit: number): Promise<ChatMessage[]> {
+    if (!/^spaces\/[\w-]+$/.test(space)) {
+      throw new Error("That isn't a Google Chat space.");
+    }
+    const query = new URLSearchParams({
+      pageSize: String(Math.min(Math.max(1, Math.floor(limit)), 1000)),
+      orderBy: "createTime desc",
+      filter: `createTime > "${new Date(since).toISOString()}"`,
+    });
+    const [page, names] = await Promise.all([
+      this.get(`${CHAT_API}/${space}/messages?${query}`) as Promise<{ messages?: RawMessage[] }>,
+      this.senderNames(space),
+    ]);
+    const me = this.deps.readLogin()?.user_id ?? "";
+    return (page.messages ?? [])
+      .map((message) => {
+        const id = message.sender?.name ?? "";
+        const name = id !== "" && id === me ? "Ryan (you)" : names.get(id) || message.sender?.displayName || "Someone";
+        const files = (message.attachment ?? []).map((file) => file.contentName ?? "a file");
+        const text = [message.text ?? "", ...files.map((file) => `[attached ${file}]`)].filter((part) => part.trim() !== "").join(" ");
+        return { at: Date.parse(message.createTime ?? "") || 0, sender: name, text, thread: message.thread?.name ?? null };
+      })
+      .reverse();
+  }
+
+  /**
+   * Who's who in a space: each member's Chat id ("users/123", as messages name their sender) and name.
+   * @param space e.g. "spaces/AAAA".
+   * @returns Names by id; empty when the member list can't be read.
+   */
+  private async senderNames(space: string): Promise<Map<string, string>> {
+    try {
+      const page = (await this.get(`${CHAT_API}/${space}/members?pageSize=1000`)) as {
+        memberships?: { member?: { name?: string; displayName?: string; email?: string } }[];
+      };
+      return new Map(
+        (page.memberships ?? []).flatMap((membership) => {
+          const member = membership.member;
+          return member?.name ? [[member.name, member.displayName || member.email || ""] as [string, string]] : [];
+        }),
+      );
+    } catch {
+      return new Map();
+    }
+  }
+
+  /**
    * Names a space: a room by its name, a direct message or group chat by the people in it besides you.
    * @param space Google's description of it.
    * @returns The space, labelled.
@@ -428,6 +482,27 @@ async function readJson(response: Response): Promise<unknown> {
     throw new Error(`Google Chat said: ${body.error?.message ?? `HTTP ${response.status}`}`);
   }
   return body;
+}
+
+/** One Chat message, for RyanBot to read. */
+export interface ChatMessage {
+  /** When it was posted, in milliseconds. */
+  at: number;
+  /** Who wrote it, by name; "Ryan (you)" for yours. */
+  sender: string;
+  /** Its text, with attached files named. */
+  text: string;
+  /** The thread it's in, e.g. "spaces/AAAA/threads/BBBB", or null. */
+  thread: string | null;
+}
+
+/** A message as Google describes it. */
+interface RawMessage {
+  createTime?: string;
+  text?: string;
+  sender?: { name?: string; displayName?: string };
+  thread?: { name?: string };
+  attachment?: { contentName?: string }[];
 }
 
 /** A space as Google describes it. */

@@ -47,6 +47,7 @@ describe("runTool", () => {
       ],
       findChat: async () => [],
       chatUnavailable: () => null,
+      readChat: async (request) => `read ${request.with} ${request.days} ${request.limit}`,
       now: () => NOW,
     };
   });
@@ -124,6 +125,16 @@ describe("runTool", () => {
     expect((await runTool(deps, "send_chat_message", { to: "Nobody", message: "Hi" })).result).toMatch(/No one/);
     deps.chatUnavailable = () => "Sign in first.";
     expect((await runTool(deps, "send_chat_message", { to: "Jane", message: "Hi" })).result).toMatch(/Sign in first/);
+  });
+
+  it("should read a Chat conversation with sensible defaults, and pass on why it can't", async () => {
+    expect(await runTool(deps, "read_chat", { with: "Nate" })).toMatchObject({ result: "read Nate 14 60", isError: false, step: null, approval: null });
+    expect((await runTool(deps, "read_chat", { with: "Nate", days: 3, limit: 10 })).result).toBe("read Nate 3 10");
+    expect((await runTool(deps, "read_chat", {})).result).toBe("read null 14 60");
+    deps.readChat = async () => {
+      throw new Error("Google Chat isn't set up: Sign in first.");
+    };
+    expect(await runTool(deps, "read_chat", { with: "Nate" })).toMatchObject({ isError: true, result: expect.stringMatching(/Sign in first/) });
   });
 
   it("should schedule a task with its first run, and refuse a one-off in the past", async () => {
