@@ -12,6 +12,7 @@ import {
   MAX_MEDIA_BYTES,
   MAX_MEDIA_IN_HISTORY,
   failedFiles,
+  splitNextSteps,
   systemPrompt,
   toTurns,
   toolResultText,
@@ -20,6 +21,7 @@ import {
 } from "../../src/main/assistant/RyanBot";
 import type { AssistantAttachment } from "../../src/shared/attachments";
 import type { ToolDeps } from "../../src/main/assistant/assistantTools";
+import { AlwaysCommands } from "../../src/main/assistant/alwaysCommands";
 import { Store } from "../../src/main/store/Store";
 import { TodoStore } from "../../src/main/todos/TodoStore";
 
@@ -407,6 +409,30 @@ describe("RyanBot", () => {
     expect(assistant.listApprovals(sent.conversationId)).toHaveLength(2);
   });
 
+  it("should keep a command allowed for good after Always allow, in a new chat too, but still ask for others", async () => {
+    const kept = new AlwaysCommands(store);
+    bot = makeBot({ alwaysCommands: kept });
+    scripts.push(useTool("Bash", { command: "gh pr view 6500 --comments 2>&1 | tail -40" }, "Read it.", "t1"));
+    const sent = bot.send(null, "Read PR 6500");
+    const card = await cardIn(sent.conversationId);
+    expect(bot.thread(sent.conversationId)!.turns[1].approvals[0]).toMatchObject({ canAlways: true, alwaysRules: ["gh pr view"] });
+
+    await bot.approve(card.id, null, true);
+    await sent.done;
+
+    expect(kept.list()).toEqual(["gh pr view"]);
+    expect(assistant.listApprovals(sent.conversationId)[0].result).toBe('Allowed. "gh pr view" will always be allowed from now on (remove in Settings → RyanBot).');
+    scripts.push(useTool("Bash", { command: "gh pr view 7000" }, "Read that too.", "t2"));
+    const other = await bot.send(null, "Read PR 7000").done;
+    expect(other.waiting).toBe(0);
+    scripts.push(useTool("Bash", { command: "gh pr merge 7000" }, "Merged.", "t3"));
+    const merge = bot.send(null, "Merge PR 7000");
+    const mergeCard = await cardIn(merge.conversationId);
+    expect(mergeCard.text).toBe("gh pr merge 7000");
+    bot.decline(mergeCard.id);
+    await merge.done;
+  });
+
   it("should let reads and writes in its own folder through without a card", async () => {
     scripts.push(useTool("mcp__claude_ai_Gmail__search_threads", { query: "invoice" }, "Found it.", "t1"));
     const sent = bot.send(null, "Find the invoice email");
@@ -569,7 +595,33 @@ describe("toTurns", () => {
       [{ id: 9, conversationId: 1, messageId: 2, kind: "chat", title: "Send", text: "Hi", payload: {}, state: "waiting", result: null, url: null, reported: false }],
     );
     expect(turns[0].scheduled).toBe(true);
-    expect(turns[1].approvals).toEqual([{ id: 9, kind: "chat", title: "Send", text: "Hi", state: "waiting", result: null, url: null, firstTime: false, canAlways: false }]);
+    expect(turns[1].approvals).toEqual([{ id: 9, kind: "chat", title: "Send", text: "Hi", state: "waiting", result: null, url: null, firstTime: false, canAlways: false, alwaysRules: null }]);
+  });
+
+  it("should take the next steps off the end of a reply and show the reply without them", () => {
+    const reply = "It's `sync`.\n\n<next_steps>\n- Send Truman a note about using sync\n- I'll handle telling Truman\n</next_steps>";
+    const turns = toTurns(
+      [
+        { id: 1, conversationId: 1, role: "user", content: [{ type: "text", text: "Hi" }], at: NOW, steps: [], error: null, scheduled: false },
+        { id: 2, conversationId: 1, role: "assistant", content: [{ type: "text", text: reply }], at: NOW, steps: [], error: null, scheduled: false },
+      ],
+      [],
+    );
+    expect(turns[1]).toMatchObject({ text: "It's `sync`.", nextSteps: ["Send Truman a note about using sync", "I'll handle telling Truman"] });
+    expect(turns[0].nextSteps).toEqual([]);
+  });
+});
+
+describe("splitNextSteps", () => {
+  it("should hide a block still being written and offer no buttons until it's closed", () => {
+    expect(splitNextSteps("Done.\n<next_steps>\n- Send Tru")).toEqual({ text: "Done.", nextSteps: [] });
+  });
+
+  it("should keep at most four steps, cut long ones, and leave a reply without a block alone", () => {
+    const many = `<next_steps>\n${["a", "b", "c", "d", "e"].map((step) => `- ${step}`).join("\n")}\n- ${"x".repeat(200)}\n</next_steps>`;
+    expect(splitNextSteps(`Hi ${many}`).nextSteps).toEqual(["a", "b", "c", "d"]);
+    expect(splitNextSteps(`<next_steps>\n- ${"x".repeat(200)}\n</next_steps>`).nextSteps[0]).toHaveLength(80);
+    expect(splitNextSteps("Plain reply.")).toEqual({ text: "Plain reply.", nextSteps: [] });
   });
 });
 

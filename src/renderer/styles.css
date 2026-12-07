@@ -2458,6 +2458,18 @@ button.sprint-status.doing {
   border-color: var(--accent);
 }
 
+.ryanbot-next-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: -4px 0 16px 40px;
+}
+
+.ryanbot-next-steps .ryanbot-suggestion {
+  border-radius: 999px;
+  padding: 7px 14px;
+}
+
 .ryanbot-avatar {
   flex: 0 0 28px;
   height: 28px;

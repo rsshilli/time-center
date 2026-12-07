@@ -6,6 +6,7 @@ import { IPC } from "../../shared/ipc";
 import { assertRowId } from "../ipcHandlers";
 import type { Store } from "../store/Store";
 import type { AssistantStore } from "./AssistantStore";
+import { AlwaysCommands } from "./alwaysCommands";
 import type { AttachmentStore } from "./AttachmentStore";
 import type { RyanBot } from "./RyanBot";
 
@@ -89,6 +90,14 @@ export function registerAssistantIpc(deps: AssistantIpcDependencies): void {
     store.deleteTask(assertRowId(id));
     deps.onTasksChanged();
     return store.listTasks();
+  });
+  const alwaysCommands = new AlwaysCommands(deps.settings);
+  ipcMain.handle(IPC.listAlwaysCommands, () => alwaysCommands.list());
+  ipcMain.handle(IPC.removeAlwaysCommand, (_event, rule: unknown) => {
+    if (typeof rule !== "string") {
+      throw new Error("Pick a command to remove.");
+    }
+    return alwaysCommands.remove(rule);
   });
   ipcMain.handle(IPC.getBotName, () => readBotName(deps.settings.getSetting(BOT_NAME_SETTING)));
   ipcMain.handle(IPC.setBotName, (_event, input: unknown) => {

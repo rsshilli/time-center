@@ -196,7 +196,7 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
         ) : thread === null ? (
           <div className="ryanbot-thread" />
         ) : (
-          <Conversation thread={thread} onError={setError} />
+          <Conversation thread={thread} onError={setError} onPick={(text) => attempt(() => send(text))} />
         )}
         {error && (
           <p className="error" role="alert">
@@ -244,14 +244,17 @@ function Welcome({ onPick }: { onPick: (text: string) => void }) {
 }
 
 /**
- * The open conversation, kept scrolled to the newest message.
+ * The open conversation, kept scrolled to the newest message. Under the last reply, once it's finished, the next steps
+ * it offers are buttons.
  * @param props.thread The conversation.
  * @param props.onError Shows a problem.
+ * @param props.onPick Sends a next step as your message.
  */
-function Conversation({ thread, onError }: { thread: AssistantThread; onError: (message: string | null) => void }) {
+function Conversation({ thread, onError, onPick }: { thread: AssistantThread; onError: (message: string | null) => void; onPick: (text: string) => void }) {
   const end = useRef<HTMLDivElement>(null);
   const last = thread.turns[thread.turns.length - 1];
   const waiting = thread.busy && last?.role === "user";
+  const offered = !thread.busy && last?.role === "assistant" ? last.nextSteps : [];
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
   }, [thread.turns.length, last?.text, last?.steps.length, thread.busy]);
@@ -260,6 +263,15 @@ function Conversation({ thread, onError }: { thread: AssistantThread; onError: (
       {thread.turns.map((turn, at) => (
         <Turn key={turn.id} turn={turn} working={thread.busy && at === thread.turns.length - 1} onError={onError} />
       ))}
+      {offered.length > 0 && (
+        <div className="ryanbot-next-steps" aria-label="Next steps">
+          {offered.map((step) => (
+            <button type="button" key={step} className="ryanbot-suggestion" onClick={() => onPick(step)}>
+              {step}
+            </button>
+          ))}
+        </div>
+      )}
       {waiting && (
         <div className="ryanbot-turn assistant">
           <div className="ryanbot-avatar" aria-hidden="true">
@@ -408,8 +420,9 @@ function ApprovalCard({ approval, onError }: { approval: AssistantApproval; onEr
 
 /**
  * Something RyanBot wants to do on the Mac or in your accounts (run a command, edit a file, send an email), waiting
- * for Allow: what it is, the exact command or change, and Allow, Don't allow, and for a connector tool (send an email,
- * create an event) Always allow in this chat. Commands, file edits and clicks never offer "always": each is different.
+ * for Allow: what it is, the exact command or change, and Allow, Don't allow, and where it's safe an "always" button:
+ * for a connector tool (send an email) Always allow in this chat, for a command Always allow "gh pr view" for good.
+ * File edits and clicks never offer it: each is different.
  * @param props.approval The card.
  * @param props.onError Shows a problem.
  */
@@ -433,7 +446,17 @@ function PermissionCard({ approval, onError }: { approval: AssistantApproval; on
           <button type="button" onClick={() => answer(true)}>
             Allow
           </button>
-          {approval.canAlways && (
+          {approval.canAlways && approval.alwaysRules !== null && (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => answer(true, true)}
+              title={`Never ask again before running ${approval.alwaysRules.join(" or ")} commands, in any chat. Remove it in Settings.`}
+            >
+              Always allow {approval.alwaysRules.join(", ")}
+            </button>
+          )}
+          {approval.canAlways && approval.alwaysRules === null && (
             <button type="button" className="secondary" onClick={() => answer(true, true)} title="Don't ask again for this tool in this chat until Time Center restarts">
               Always allow in this chat
             </button>

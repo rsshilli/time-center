@@ -79,6 +79,8 @@ const api: TimeCenterApi = {
   deleteAssistantConversation: (conversationId) => ipcRenderer.invoke(IPC.deleteAssistantConversation, conversationId),
   undoAssistantStep: (messageId, index) => ipcRenderer.invoke(IPC.undoAssistantStep, messageId, index),
   approveAssistantCard: (approvalId, text, always) => ipcRenderer.invoke(IPC.approveAssistantCard, approvalId, text, always === true),
+  listAlwaysCommands: () => ipcRenderer.invoke(IPC.listAlwaysCommands),
+  removeAlwaysCommand: (rule) => ipcRenderer.invoke(IPC.removeAlwaysCommand, rule),
   declineAssistantCard: (approvalId) => ipcRenderer.invoke(IPC.declineAssistantCard, approvalId),
   listAssistantTasks: () => ipcRenderer.invoke(IPC.listAssistantTasks),
   setAssistantTaskPaused: (taskId, paused) => ipcRenderer.invoke(IPC.setAssistantTaskPaused, taskId, paused),

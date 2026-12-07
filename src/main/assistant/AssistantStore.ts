@@ -41,7 +41,7 @@ export interface StoredMessage {
 export type ContentBlock = { type: string } & Record<string, unknown>;
 
 /** An approval as saved, with what Approve needs to carry it out. */
-export interface StoredApproval extends Omit<AssistantApproval, "firstTime" | "canAlways"> {
+export interface StoredApproval extends Omit<AssistantApproval, "firstTime" | "canAlways" | "alwaysRules"> {
   conversationId: number;
   messageId: number;
   payload: Record<string, unknown>;

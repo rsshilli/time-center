@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { BackupSettingsInput, BackupStatus } from "../shared/ipc";
+import { AlwaysCommandsSettings } from "./AlwaysCommandsSettings";
 import { BotNameSettings } from "./BotNameSettings";
 import { CalendarSettings } from "./CalendarSettings";
 import { IgnoredAppsEditor } from "./IgnoredAppsEditor";
@@ -79,6 +80,7 @@ export function SettingsScreen() {
   return (
     <div className="settings-screen">
       <BotNameSettings />
+      <AlwaysCommandsSettings />
       <CalendarSettings />
       <MeetingTypeSettings />
       <JiraSettings />

@@ -31,7 +31,13 @@ which Claude reads for action items. A TODO you hand to Claude (a Cowork task or
   asks first. Anything that changes something (a command that writes or deletes, editing a file, sending an
   email, clicking in the browser) shows an **Allow** card with the exact command or change: **Allow** or
   **Don't allow**, and for an account action such as sending an email also **Always allow in this chat** (that
-  one action, until Time Center quits; commands and file edits always ask). A scheduled run can't press Allow,
+  one action, until Time Center quits). A command card offers **Always allow gh pr view** (the program and its
+  subcommands, any arguments): from then on that command runs without asking, in every chat and in scheduled
+  tasks, until you remove it under Settings → "Commands RyanBot may always run". Only a fixed list of look-only
+  commands can get a rule: `gh pr view`/`diff`/`list`/`checks`, `gh issue view`/`list`, `gh run view`, `gh search …`
+  and the like, `git status`/`log`/`diff`/`show`/`blame`/`grep`, and `brew`/`npm` lookups. Options that run code or
+  write files (`git log --output`, `git grep -O`) still ask, and everything else always asks. When there's an obvious next step, a reply ends with buttons such as **Send Truman a
+  note** or **I'll handle it**; pressing one sends it as your next message. A scheduled run can't press Allow,
   so it never changes anything. Each step it took shows as a line under the reply.
   Changes to your own TODOs happen straight away and each shows with **Undo**. A Google Chat message, moving a
   Jira ticket or drafting one in Claude Desktop waits on a card until you press **Approve**; a Chat message can

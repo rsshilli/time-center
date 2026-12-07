@@ -127,7 +127,75 @@ export interface PermissionContext {
   scheduled: boolean;
   /** Tools you chose "Always allow in this chat" for. */
   allowedInChat: ReadonlySet<string>;
+  /** Commands you chose "Always allow" for, kept across chats, e.g. "gh pr view". */
+  alwaysCommands: readonly string[];
 }
+
+/** What a program's "Always allow" rules may cover. */
+interface RuleProgram {
+  /** How many subcommand words a rule has: 2 for gh ("pr view"), 1 for git ("log"). */
+  depth: 1 | 2;
+  /** The only subcommands that can get a rule, as words joined by a space. All of them only look. */
+  only: readonly string[];
+  /** Long options (without "--") that write files or run code; a command using one, or any prefix of one, still asks. */
+  longFlags?: readonly string[];
+  /** Short options or other arguments that do the same. */
+  shortFlags?: RegExp;
+}
+
+/**
+ * The only commands that can be always allowed: a fixed list of look-only subcommands of a few tools. Anything else
+ * (a shell, an interpreter, curl, ssh, make, a subcommand that changes things or runs extensions and plugins) always
+ * asks. A list of what's allowed, not of what isn't: two reviews broke the deny-list version
+ * (see PROGRESS.md Dead ends, 2026-12-04).
+ */
+const RULE_PROGRAMS: Readonly<Record<string, RuleProgram>> = {
+  gh: {
+    depth: 2,
+    only: [
+      "pr view",
+      "pr diff",
+      "pr list",
+      "pr checks",
+      "pr status",
+      "issue view",
+      "issue list",
+      "issue status",
+      "run view",
+      "run list",
+      "repo view",
+      "release view",
+      "release list",
+      "workflow view",
+      "workflow list",
+      "search prs",
+      "search issues",
+      "search code",
+      "search repos",
+      "search commits",
+    ],
+    // `--` hands the rest to git, which can plant config; `gh … --web` only opens a page, so it's fine.
+    shortFlags: /^--$/,
+  },
+  git: {
+    depth: 1,
+    only: ["status", "log", "diff", "show", "blame", "shortlog", "describe", "rev-parse", "ls-files", "grep"],
+    longFlags: ["output", "open-files-in-pager", "ext-diff", "textconv", "exec-path", "git-dir", "work-tree", "config-env", "upload-pack", "receive-pack", "exec", "paginate"],
+    // -O runs a program (git grep), also inside a bundle like -iOcmd or -1Ocmd.
+    shortFlags: /^-[^-]*O/,
+  },
+  // A user/tap/name formula makes brew add someone's tap and run its Ruby.
+  brew: { depth: 1, only: ["info", "list", "search", "outdated", "deps", "uses", "desc", "config", "leaves"], shortFlags: /\/.*\// },
+  // No options at all: some (--pnpmfile, --userconfig) load code or config from a file.
+  npm: { depth: 1, only: ["view", "info", "ls", "list", "outdated", "why", "search", "whoami"], shortFlags: /^-/ },
+  pnpm: { depth: 1, only: ["view", "info", "ls", "list", "outdated", "why", "search", "whoami"], shortFlags: /^-/ },
+};
+
+/** A word that can be part of a rule after the program: a subcommand like "pr" or "view", not an argument. */
+const SUBCOMMAND = /^[a-z][a-z0-9-]*$/;
+
+/** Throwing output away or joining it to the other stream, which writes no file: `2>&1`, `>/dev/null`, `&>/dev/null`. */
+const HARMLESS_REDIRECT = /^(?:[12]?>>?|&>)(?:&[12]|\/dev\/null)(?=[\s;|&]|$)/;
 
 /**
  * Decides a tool call Claude Code asked about: looking is allowed, writing notes in RyanBot's own folder is allowed,
@@ -143,6 +211,10 @@ export function permissionNeed(toolName: string, input: Record<string, unknown>,
     return { kind: "deny", message: "A scheduled run can't set up or cancel scheduled tasks. Say in your report what you would change, so Ryan can ask." };
   }
   if (looksOnly(toolName, input) || writesInside(toolName, input, context.workspaceDir)) {
+    return { kind: "allow" };
+  }
+  // A command you said to always allow runs in a scheduled run too: that answer was given ahead of time.
+  if (toolName === "Bash" && commandAllowed(String(input.command ?? ""), context.alwaysCommands)) {
     return { kind: "allow" };
   }
   if (context.scheduled) {
@@ -228,9 +300,111 @@ export function readOnlyCommand(command: string): boolean {
 }
 
 /**
- * Splits a command into the words of each piece of a `|` pipeline or `&&` chain, with quotes removed, the way the
- * shell would. Anything the shell could expand or run (a `$`, a backtick, a glob, a redirect, a `;`, a lone `&`, a
- * backslash, a word starting with `=`) makes it give up.
+ * Whether a command runs without a card because of rules you gave: every piece either only reads or starts with the
+ * words of one of the rules ("gh pr view 6500 -R x" for "gh pr view"). Secrets still always ask.
+ * @param command The command.
+ * @param rules Commands you chose "Always allow" for.
+ * @returns Whether it can run without asking.
+ */
+export function commandAllowed(command: string, rules: readonly string[]): boolean {
+  if (rules.length === 0) {
+    return false;
+  }
+  const pieces = shellPieces(command.trim());
+  if (pieces === null || SECRET_PATH.test(pieces.flat().join(" "))) {
+    return false;
+  }
+  // Rules are checked again here, so a damaged or hand-edited setting can't allow more than a card could have offered.
+  const ruleWords = rules.map((rule) => rule.split(" ")).filter(safeRule);
+  return pieces.every(
+    (words) => readOnlyPiece(words) || (!forbiddenFlag(words) && ruleWords.some((rule) => rule.every((word, index) => words[index] === word))),
+  );
+}
+
+/**
+ * The rules an Allow card for a command can offer to always allow: for each piece that doesn't only read, its program
+ * and subcommand ("gh pr view" from `gh pr view 6500 -R x`). None unless every such piece is one of RULE_PROGRAMS'
+ * look-only subcommands with no option that writes files or runs code, and the command is plain enough to read and
+ * names no secret.
+ * @param command The command.
+ * @returns The rules, each once, or null when "Always" can't be offered.
+ */
+export function commandRulesFor(command: string): string[] | null {
+  const pieces = shellPieces(command.trim());
+  if (pieces === null || SECRET_PATH.test(pieces.flat().join(" "))) {
+    return null;
+  }
+  const asking = pieces.filter((words) => !readOnlyPiece(words));
+  const rules = asking.map(ruleFor);
+  if (asking.length === 0 || asking.some(forbiddenFlag) || !rules.every((rule) => safeRule(rule.split(" ")))) {
+    return null;
+  }
+  return [...new Set(rules)];
+}
+
+/**
+ * Whether a rule may exist: exactly a program on RULE_PROGRAMS and one of its listed look-only subcommands
+ * ("gh pr view", "git log"). Nothing shorter or longer counts.
+ * @param words The rule's words, e.g. ["gh", "pr", "view"].
+ * @returns Whether it's safe to keep and to match.
+ */
+export function safeRule(words: readonly string[]): boolean {
+  const [program, ...subcommands] = words;
+  const spec = ruleProgram(program);
+  return spec !== undefined && subcommands.length === spec.depth && spec.only.includes(subcommands.join(" "));
+}
+
+/**
+ * @param program A program name.
+ * @returns What its rules may cover, or undefined when it can't have any.
+ */
+function ruleProgram(program: string | undefined): RuleProgram | undefined {
+  return program !== undefined && Object.hasOwn(RULE_PROGRAMS, program) ? RULE_PROGRAMS[program] : undefined;
+}
+
+/**
+ * @param words One piece's words.
+ * @returns Whether it uses an option its program's rules never cover: git's `-O` or `--output`, or a shortened form of
+ * one (`--outp`, `--upload-p`), which git accepts.
+ */
+function forbiddenFlag(words: readonly string[]): boolean {
+  const [program, ...args] = words;
+  const spec = ruleProgram(program);
+  if (!spec) {
+    return false;
+  }
+  return args.some((arg) => {
+    if (spec.shortFlags?.test(arg)) {
+      return true;
+    }
+    const name = arg.startsWith("--") ? arg.slice(2).split("=")[0] : "";
+    return name !== "" && (spec.longFlags ?? []).some((flag) => flag.startsWith(name));
+  });
+}
+
+/**
+ * @param words One piece's words.
+ * @returns Its program and as many subcommand words as its rules have (two for gh, one for git), or at most two for a
+ * program that can't have rules.
+ */
+function ruleFor(words: string[]): string {
+  const [program, ...rest] = words;
+  const limit = ruleProgram(program)?.depth ?? 2;
+  const subcommands: string[] = [];
+  for (const word of rest) {
+    if (subcommands.length === limit || !SUBCOMMAND.test(word)) {
+      break;
+    }
+    subcommands.push(word);
+  }
+  return [program, ...subcommands].join(" ");
+}
+
+/**
+ * Splits a command into the words of each piece, with quotes removed, the way the shell would. Pieces are separated
+ * by `|`, `&&`, `||`, `;` or a new line; `2>&1` and sending output to /dev/null are dropped, since they write no file.
+ * Anything else the shell could expand or run (a `$`, a backtick, a glob, another redirect, a lone `&`, a backslash, a
+ * word starting with `=`) makes it give up.
  * @param command The command.
  * @returns Each piece's words, or null when the command is empty or uses anything special.
  */
@@ -246,16 +420,20 @@ function shellPieces(command: string): string[][] | null {
   };
   while (index < command.length) {
     const char = command[index];
+    const redirect = word === null ? HARMLESS_REDIRECT.exec(command.slice(index)) : null;
+    const separator = /^(\|\||&&|\||;|\n)/.exec(command.slice(index));
     if (char === " " || char === "\t") {
       endWord();
       index += 1;
-    } else if (char === "|" || (char === "&" && command[index + 1] === "&")) {
+    } else if (redirect) {
+      index += redirect[0].length;
+    } else if (separator) {
       endWord();
       if (pieces[pieces.length - 1].length === 0) {
         return null;
       }
       pieces.push([]);
-      index += char === "|" ? 1 : 2;
+      index += separator[0].length;
     } else if (char === "'" || char === '"') {
       const end = command.indexOf(char, index + 1);
       const inner = end < 0 ? "" : command.slice(index + 1, end);

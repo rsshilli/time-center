@@ -46,6 +46,7 @@ import { AssistantStore } from "./assistant/AssistantStore";
 import { carryOutApproval } from "./assistant/approvals";
 import { registerAssistantIpc } from "./assistant/assistantIpc";
 import { RyanBot } from "./assistant/RyanBot";
+import { AlwaysCommands } from "./assistant/alwaysCommands";
 import { ClaudeAgent, macAgentDeps } from "./assistant/ClaudeAgent";
 import { McpServer } from "./assistant/McpServer";
 import { TOOLS } from "./assistant/assistantTools";
@@ -474,6 +475,7 @@ async function main(): Promise<void> {
     attachments,
     name: botName,
     now: () => Date.now(),
+    alwaysCommands: new AlwaysCommands(store),
   });
   registerAssistantIpc({
     bot: ryanBot,

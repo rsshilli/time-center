@@ -53,8 +53,10 @@ export interface AssistantApproval {
   url: string | null;
   /** For a Chat message, whether it's the first post there, so the card previews the introduction added to it. */
   firstTime: boolean;
-  /** For an Allow card, whether it offers "Always allow in this chat" (connector tools only). */
+  /** For an Allow card, whether it offers "Always allow": in this chat for a connector tool, for good for a command. */
   canAlways: boolean;
+  /** For a command card, the commands "Always allow" adds for good (e.g. ["gh pr view"]); null otherwise. */
+  alwaysRules: string[] | null;
 }
 
 /** One turn shown in a conversation: something you said, or RyanBot's reply with what it did. */
@@ -72,6 +74,8 @@ export interface AssistantTurn {
   scheduled: boolean;
   /** Files you attached to the message; always empty on a reply. */
   attachments: AssistantAttachment[];
+  /** Next steps a reply offers to take, each shown as a button that sends it as your next message; empty otherwise. */
+  nextSteps: string[];
 }
 
 /** A conversation with everything said in it. */

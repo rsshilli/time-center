@@ -719,6 +719,8 @@ export const IPC = {
   undoAssistantStep: "assistant:undo",
   approveAssistantCard: "assistant:approve",
   declineAssistantCard: "assistant:decline",
+  listAlwaysCommands: "assistant:always-commands",
+  removeAlwaysCommand: "assistant:remove-always-command",
   listAssistantTasks: "assistant:tasks",
   setAssistantTaskPaused: "assistant:pause-task",
   deleteAssistantTask: "assistant:delete-task",
@@ -887,9 +889,13 @@ export interface TimeCenterApi {
   /** Takes back a change RyanBot made to your TODOs or tasks. */
   undoAssistantStep(messageId: number, index: number): Promise<void>;
   /** Carries out an approval card, with the message as you edited it; for an Allow card, always also allows that tool
-   * for the rest of the chat. */
+   * for the rest of the chat, or that command for good. */
   approveAssistantCard(approvalId: number, text: string | null, always?: boolean): Promise<void>;
   declineAssistantCard(approvalId: number): Promise<void>;
+  /** The commands RyanBot may always run, e.g. "gh pr view". */
+  listAlwaysCommands(): Promise<string[]>;
+  /** Stops always allowing one; returns the list left. */
+  removeAlwaysCommand(rule: string): Promise<string[]>;
   /** RyanBot's scheduled tasks. */
   listAssistantTasks(): Promise<AssistantTask[]>;
   setAssistantTaskPaused(taskId: number, paused: boolean): Promise<AssistantTask[]>;
