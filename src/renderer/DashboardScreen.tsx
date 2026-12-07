@@ -167,6 +167,11 @@ function DayView({
   workOnly: boolean;
 }) {
   const [report, setReport] = useState<DayReport | null>(null);
+  /**
+   * The day (this window's local midnight) the shown report was asked for. Compared instead of the report's
+   * own dayStart, which the main process works out and can differ if its time zone hasn't caught up yet.
+   */
+  const [reportFor, setReportFor] = useState<number | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   /** The zoomed-in stretch of the timeline, or null for the whole day. */
   const [zoom, setZoom] = useState<TimeRange | null>(null);
@@ -194,6 +199,7 @@ function DayView({
       const day = await window.timeCenter.getDay(at, { workOnly });
       if (request === latestRequest.current) {
         setReport(day);
+        setReportFor(startOfDay(at));
         setError(null);
       }
     } catch (caught) {
@@ -251,7 +257,7 @@ function DayView({
   }, [report, selected]);
 
   // Until the picked day has loaded, show just the header rather than the day you left.
-  if (!report || report.dayStart !== dayStart) {
+  if (!report || reportFor !== dayStart) {
     return (
       <section className="dashboard">
         <DayHeader at={at} onChange={onChangeDay}>

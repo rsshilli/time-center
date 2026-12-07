@@ -40,6 +40,7 @@ import { S3ObjectStorage } from "./backup/ObjectStorage";
 import { parseRules } from "./activity/classify";
 import { buildRangeReport } from "./activity/rangeReport";
 import { AppLog } from "./appLog";
+import { TIME_ZONE_NOTIFICATION, followSystemTimeZone, macTimeZoneDeps } from "./timeZone";
 import { RULES_SETTING, registerIpcHandlers } from "./ipcHandlers";
 import { buildWorkLog, type WorkPeriod } from "./recording/workLog";
 import { AssistantStore } from "./assistant/AssistantStore";
@@ -229,6 +230,10 @@ async function main(): Promise<void> {
   });
   const permissions = createPermissions(store);
   const appLog = new AppLog(join(app.getPath("logs"), "app.log"));
+  followSystemTimeZone(
+    macTimeZoneDeps((from, to) => appLog.write("time zone", `Moved from ${from} to ${to}`)),
+    (onChange) => systemPreferences.subscribeNotification(TIME_ZONE_NOTIFICATION, onChange),
+  );
   app.on("child-process-gone", (_event, details) => {
     appLog.write("app", `A ${details.type} process stopped (${details.reason}, exit code ${details.exitCode}).`);
   });
