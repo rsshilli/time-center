@@ -52,10 +52,8 @@ export function App() {
   }, []);
 
   const botName = useBotName();
-  const wide = route === "dashboard" || route === "recordings" || route === "ryanbot";
   return (
     <>
-      {/* Outside the page, which is wider on some tabs, so the tabs stay in the same place on every one. */}
       <nav className="tabs">
         <a className={route === "ryanbot" ? "active" : ""} href={conversationId === null ? "#/ryanbot" : `#/ryanbot/${conversationId}`}>
           {botName}
@@ -76,7 +74,7 @@ export function App() {
           Settings
         </a>
       </nav>
-      <main className={wide ? "app wide" : "app"}>
+      <main className="app">
         {route === "ryanbot" && (
           <RyanBotScreen
             conversationId={conversationId}
