@@ -1,7 +1,10 @@
 import type { NewAttachment } from "./attachments";
 import type { AssistantConversation, AssistantTask, AssistantThread } from "./assistant";
-import type { AudioDevices, MicrophoneChoice } from "./audio";
+import type { AudioDevices } from "./audio";
 import type { ChatAsk, ChatTicket } from "./chatMessage";
+
+/** The System Settings panes Time Center can open. */
+export type SystemSettingsPane = "sound" | "keyboard";
 
 /** The macOS permissions the app needs, in the order the onboarding screen shows them. */
 export type PermissionKind = "accessibility" | "screen" | "microphone" | "automation";
@@ -677,7 +680,6 @@ export const IPC = {
   showRecordingAudio: "recordings:show-audio",
   askAboutCalls: "recordings:ask",
   getCallQuestions: "recordings:questions",
-  transcribeDictation: "recordings:dictate",
   scanActionItems: "recordings:scan-action-items",
   catchUpOnCall: "recordings:catch-up",
   dismissSuggestion: "recordings:dismiss-suggestion",
@@ -718,6 +720,7 @@ export const IPC = {
   sendAssistantMessage: "assistant:send",
   deleteAssistantConversation: "assistant:delete",
   setAssistantYolo: "assistant:set-yolo",
+  setAssistantPinned: "assistant:set-pinned",
   undoAssistantStep: "assistant:undo",
   approveAssistantCard: "assistant:approve",
   declineAssistantCard: "assistant:decline",
@@ -736,9 +739,8 @@ export const IPC = {
   setBotName: "assistant:set-name",
   botNameChanged: "assistant:name-changed",
   getAudioDevices: "audio:devices",
-  getMicrophone: "audio:microphone",
-  setMicrophone: "audio:set-microphone",
-  setSpeaker: "audio:set-speaker",
+  startDictation: "audio:start-dictation",
+  openSystemSettings: "audio:open-system-settings",
 } as const;
 
 /** The API the preload script exposes to the renderer as `window.timeCenter`. */
@@ -809,8 +811,6 @@ export interface TimeCenterApi {
   askAboutCalls(request: CallQuestionRequest): Promise<CallQuestion>;
   /** The questions you asked before, newest first. */
   getCallQuestions(): Promise<CallQuestion[]>;
-  /** Turns dictated speech (a 16 kHz mono 16-bit WAV) into text with whisper, on the Mac. */
-  transcribeDictation(wav: ArrayBuffer): Promise<string>;
   /** Scans a call for potential action items with Sonnet, now, keeping the ones found before. */
   scanActionItems(recordingId: number): Promise<ActionItemsReport>;
   /** Summarises the last 2, 5 or 10 minutes of a call with Haiku, for when you stopped paying attention. */
@@ -894,6 +894,8 @@ export interface TimeCenterApi {
   deleteAssistantConversation(conversationId: number): Promise<void>;
   /** Switches YOLO for a chat: RyanBot runs everything without asking except what other people would see. */
   setAssistantYolo(conversationId: number, yolo: boolean): Promise<void>;
+  /** Pins a chat to the top of RyanBot's list, or unpins it. */
+  setAssistantPinned(conversationId: number, pinned: boolean): Promise<void>;
   /** Takes back a change RyanBot made to your TODOs or tasks. */
   undoAssistantStep(messageId: number, index: number): Promise<void>;
   /** Carries out an approval card, with the message as you edited it; for an Allow card, always also allows that tool
@@ -920,12 +922,10 @@ export interface TimeCenterApi {
   setBotName(name: string): Promise<string>;
   /** Calls back with the new name whenever it changes; returns a function that stops it. */
   onBotNameChanged(callback: (name: string) => void): () => void;
-  /** The Mac's microphones and speakers, with the microphone picked in Settings. */
+  /** The Mac's microphones; the default one is what Mac Dictation and the call recorder hear. */
   getAudioDevices(): Promise<AudioDevices>;
-  /** The microphone picked in Settings, or null for the Mac's default. */
-  getMicrophone(): Promise<MicrophoneChoice | null>;
-  /** Picks the microphone for dictation and calls ("" for the Mac's default); answers with the new list. */
-  setMicrophone(uid: string): Promise<AudioDevices>;
-  /** Switches the Mac's sound output; answers with the new list. */
-  setSpeaker(uid: string): Promise<AudioDevices>;
+  /** Starts Mac Dictation, which types into whichever text box has focus as you speak. Focus the box first. */
+  startDictation(): Promise<void>;
+  /** Opens the Mac's Sound settings (pick the microphone) or Keyboard settings (turn on Dictation). */
+  openSystemSettings(pane: SystemSettingsPane): Promise<void>;
 }

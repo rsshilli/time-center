@@ -370,4 +370,8 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE assistant_conversations ADD COLUMN yolo INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE assistant_tasks ADD COLUMN origin_conversation_id INTEGER;
   `,
+  `
+  -- Pinned chats stay at the top of RyanBot's list, and are always shown however many other chats there are.
+  ALTER TABLE assistant_conversations ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

@@ -217,6 +217,19 @@ export class RyanBot {
   }
 
   /**
+   * Pins a chat to the top of the list, or unpins it.
+   * @param conversationId The conversation.
+   * @param pinned Whether it stays at the top.
+   */
+  setPinned(conversationId: number, pinned: boolean): void {
+    if (!this.deps.store.getConversation(conversationId)) {
+      throw new Error("That chat is gone.");
+    }
+    this.deps.store.setPinned(conversationId, pinned);
+    this.deps.onChange(conversationId);
+  }
+
+  /**
    * Deletes a conversation, unless a reply is being written in it.
    * @param conversationId The conversation.
    */

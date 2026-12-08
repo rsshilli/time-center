@@ -72,15 +72,27 @@ export class AssistantStore {
   }
 
   /**
-   * The conversations, most recently used first.
-   * @param limit How many.
+   * The conversations: every pinned one first, then the rest, each group most recently used first.
+   * @param limit How many unpinned ones (pinned ones are always all there).
    * @returns Them.
    */
   listConversations(limit: number): AssistantConversation[] {
-    const rows = this.db
-      .prepare("SELECT * FROM assistant_conversations ORDER BY updated_at DESC, id DESC LIMIT ?")
+    const pinned = this.db
+      .prepare("SELECT * FROM assistant_conversations WHERE pinned = 1 ORDER BY updated_at DESC, id DESC")
+      .all() as Record<string, unknown>[];
+    const rest = this.db
+      .prepare("SELECT * FROM assistant_conversations WHERE pinned = 0 ORDER BY updated_at DESC, id DESC LIMIT ?")
       .all(limit) as Record<string, unknown>[];
-    return rows.map(toConversation);
+    return [...pinned, ...rest].map(toConversation);
+  }
+
+  /**
+   * Pins a chat to the top of the list, or unpins it.
+   * @param id The conversation.
+   * @param pinned Whether it stays at the top.
+   */
+  setPinned(id: number, pinned: boolean): void {
+    this.db.prepare("UPDATE assistant_conversations SET pinned = ? WHERE id = ?").run(pinned ? 1 : 0, id);
   }
 
   /**
@@ -298,6 +310,33 @@ export class AssistantStore {
   }
 
   /**
+   * Re-makes the names of chats that were cut short (they end in "…") from their first message, at start-up, so
+   * chats named under an older, shorter limit get the longer names too. Scheduled tasks' chats keep their names.
+   * @param titleFor Turns the first message's text into a name (titleFrom).
+   * @returns How many names changed.
+   */
+  lengthenTitles(titleFor: (text: string) => string): number {
+    const rows = this.db
+      .prepare(
+        `SELECT c.id, c.title,
+           (SELECT m.content FROM assistant_messages m WHERE m.conversation_id = c.id AND m.role = 'user' ORDER BY m.id LIMIT 1) AS first
+         FROM assistant_conversations c WHERE c.task_id IS NULL AND c.title LIKE '%…'`,
+      )
+      .all() as { id: number; title: string; first: string | null }[];
+    const rename = this.db.prepare("UPDATE assistant_conversations SET title = ? WHERE id = ?");
+    let changed = 0;
+    for (const row of rows) {
+      const text = firstText(row.first);
+      const title = text === "" ? row.title : titleFor(text);
+      if (title.length > row.title.length) {
+        rename.run(title, row.id);
+        changed += 1;
+      }
+    }
+    return changed;
+  }
+
+  /**
    * Fails cards the app quit (or crashed) while carrying out, at start-up: whether they went is unknown, so
    * they're never offered for approval again.
    */
@@ -427,7 +466,26 @@ function toConversation(row: Record<string, unknown>): AssistantConversation {
     updatedAt: Date.parse(String(row.updated_at)),
     taskId: row.task_id === null ? null : Number(row.task_id),
     yolo: Number(row.yolo) === 1,
+    pinned: Number(row.pinned) === 1,
   };
+}
+
+/**
+ * The text you typed in a saved message (its first text block).
+ * @param content The message's saved content blocks, or null when the chat has no message from you.
+ * @returns The text, or "" when there is none or the content can't be read.
+ */
+function firstText(content: string | null): string {
+  if (content === null) {
+    return "";
+  }
+  try {
+    const blocks = JSON.parse(content) as ContentBlock[];
+    const text = blocks.find((block) => block.type === "text" && typeof block.text === "string");
+    return text ? String(text.text) : "";
+  } catch {
+    return "";
+  }
 }
 
 /**

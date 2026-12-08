@@ -73,8 +73,9 @@ describe("describeSchedule", () => {
 describe("titleFrom", () => {
   it("should take the first line and cut a long one to fit the list", () => {
     expect(titleFrom("  What did I do yesterday?\nmore")).toBe("What did I do yesterday?");
-    expect(titleFrom("x".repeat(80))).toHaveLength(60);
-    expect(titleFrom("x".repeat(80)).endsWith("…")).toBe(true);
+    expect(titleFrom("x".repeat(80))).toHaveLength(80);
+    expect(titleFrom("x".repeat(200))).toHaveLength(140);
+    expect(titleFrom("x".repeat(200)).endsWith("…")).toBe(true);
     expect(titleFrom("   ")).toBe("New chat");
   });
 });

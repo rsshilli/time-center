@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type CSSProperties,
+  type DragEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import {
   type AssistantApproval,
   type AssistantConversation,
@@ -15,6 +25,8 @@ import { DraftChips, type DraftFile, SentAttachments, forget, readDraftFiles } f
 import { useBotName } from "./botName";
 import { readableError } from "./CalendarSettings";
 import { DictationButton } from "./DictationButton";
+import { SideResizer } from "./SideResizer";
+import { SIDE_WIDTH_KEY, readSideWidth } from "./sideWidth";
 
 /** Things to ask, offered on a new chat. */
 const SUGGESTIONS = [
@@ -46,6 +58,23 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
   const dropInto = useRef<((files: File[]) => void) | null>(null);
   const current = useRef(conversationId);
   current.current = conversationId;
+  /** The chat list's width as you dragged it, or null for the automatic width that grows with the window. */
+  const [sideWidth, setSideWidth] = useState<number | null>(() => readSideWidth(localStorage.getItem(SIDE_WIDTH_KEY)));
+  const layout = useRef<HTMLDivElement>(null);
+  const side = useRef<HTMLElement>(null);
+
+  /**
+   * Sets the chat list's width and remembers it for next time.
+   * @param width The new width, or null to go back to automatic.
+   */
+  const resizeSide = (width: number | null) => {
+    setSideWidth(width);
+    if (width === null) {
+      localStorage.removeItem(SIDE_WIDTH_KEY);
+    } else {
+      localStorage.setItem(SIDE_WIDTH_KEY, String(width));
+    }
+  };
 
   /** Reads the open conversation again. */
   const loadThread = useCallback(async () => {
@@ -110,10 +139,41 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
     action().catch((caught: unknown) => setError(readableError(caught)));
   };
 
+  /**
+   * Pins a chat to the top of the list, or unpins it.
+   * @param conversation The chat.
+   * @param pinned Whether it stays at the top.
+   */
+  const pin = async (conversation: AssistantConversation, pinned: boolean) => {
+    await window.timeCenter.setAssistantPinned(conversation.id, pinned);
+    await loadLists();
+  };
+
+  /**
+   * Deletes a chat after you confirm, leaving it first when it is open.
+   * @param conversation The chat.
+   */
+  const remove = async (conversation: AssistantConversation) => {
+    if (!window.confirm(`Delete "${conversation.title}"? This can't be undone.`)) {
+      return;
+    }
+    await window.timeCenter.deleteAssistantConversation(conversation.id);
+    if (conversation.id === conversationId) {
+      onOpen(null);
+    }
+    await loadLists();
+  };
+
+  const pinned = conversations.filter((conversation) => conversation.pinned);
+  const unpinned = conversations.filter((conversation) => !conversation.pinned);
   const missing = conversationId !== null && loaded && thread === null;
   return (
-    <div className="ryanbot">
-      <aside className="ryanbot-side">
+    <div
+      className="ryanbot"
+      ref={layout}
+      style={sideWidth === null ? undefined : ({ "--ryanbot-side": `${sideWidth}px` } as CSSProperties)}
+    >
+      <aside className="ryanbot-side" ref={side}>
         <button type="button" className="ryanbot-new" onClick={() => onOpen(null)}>
           ＋ New chat
         </button>
@@ -124,43 +184,29 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
           onDelete={(task) => attempt(async () => setTasks(await window.timeCenter.deleteAssistantTask(task.id)))}
           onRunNow={(task) => attempt(async () => setTasks(await window.timeCenter.runAssistantTaskNow(task.id)))}
         />
+        {pinned.length > 0 && (
+          <>
+            <h2 className="ryanbot-side-heading">Pinned</h2>
+            <ChatList
+              conversations={pinned}
+              openId={conversationId}
+              onOpen={onOpen}
+              onPin={(conversation) => attempt(() => pin(conversation, false))}
+              onDelete={(conversation) => attempt(() => remove(conversation))}
+            />
+          </>
+        )}
         <h2 className="ryanbot-side-heading">Chats</h2>
-        {conversations.length === 0 && <p className="muted ryanbot-side-empty">Nothing yet.</p>}
-        <ul className="ryanbot-chats">
-          {conversations.map((conversation) => (
-            <li key={conversation.id} className={conversation.id === conversationId ? "active" : ""}>
-              <button type="button" className="ryanbot-chat" onClick={() => onOpen(conversation.id)} title={conversation.title}>
-                <span className="ryanbot-chat-title">
-                  {conversation.taskId !== null && <span aria-label="Scheduled task">⏰ </span>}
-                  {conversation.yolo && <span aria-label="YOLO on">⚡ </span>}
-                  {conversation.title}
-                </span>
-                <span className="ryanbot-chat-when">{shortWhen(conversation.updatedAt, Date.now())}</span>
-              </button>
-              <button
-                type="button"
-                className="ryanbot-chat-delete"
-                aria-label={`Delete "${conversation.title}"`}
-                title="Delete this chat"
-                onClick={() =>
-                  attempt(async () => {
-                    if (!window.confirm(`Delete "${conversation.title}"? This can't be undone.`)) {
-                      return;
-                    }
-                    await window.timeCenter.deleteAssistantConversation(conversation.id);
-                    if (conversation.id === conversationId) {
-                      onOpen(null);
-                    }
-                    await loadLists();
-                  })
-                }
-              >
-                ×
-              </button>
-            </li>
-          ))}
-        </ul>
+        {unpinned.length === 0 && <p className="muted ryanbot-side-empty">Nothing yet.</p>}
+        <ChatList
+          conversations={unpinned}
+          openId={conversationId}
+          onOpen={onOpen}
+          onPin={(conversation) => attempt(() => pin(conversation, true))}
+          onDelete={(conversation) => attempt(() => remove(conversation))}
+        />
       </aside>
+      <SideResizer layout={layout} side={side} width={sideWidth} onChange={resizeSide} />
       <section
         className={dragging ? "ryanbot-main dragging" : "ryanbot-main"}
         onDragOver={(event: DragEvent) => {
@@ -636,6 +682,67 @@ function Upcoming({
 }
 
 /**
+ * One group of chats in the side list, each with a pin button and a delete button that show on hover (a pinned chat's
+ * pin always shows).
+ * @param props.conversations The chats in this group.
+ * @param props.openId The open chat, to highlight.
+ * @param props.onOpen Opens a chat.
+ * @param props.onPin Pins or unpins a chat (the group decides which).
+ * @param props.onDelete Deletes a chat.
+ */
+function ChatList({
+  conversations,
+  openId,
+  onOpen,
+  onPin,
+  onDelete,
+}: {
+  conversations: AssistantConversation[];
+  openId: number | null;
+  onOpen: (id: number) => void;
+  onPin: (conversation: AssistantConversation) => void;
+  onDelete: (conversation: AssistantConversation) => void;
+}) {
+  return (
+    <ul className="ryanbot-chats">
+      {conversations.map((conversation) => (
+        <li key={conversation.id} className={conversation.id === openId ? "active" : ""}>
+          <button type="button" className="ryanbot-chat" onClick={() => onOpen(conversation.id)} title={conversation.title}>
+            <span className="ryanbot-chat-title">
+              {conversation.taskId !== null && <span aria-label="Scheduled task">⏰ </span>}
+              {conversation.yolo && <span aria-label="YOLO on">⚡ </span>}
+              {conversation.title}
+            </span>
+            <span className="ryanbot-chat-when">{shortWhen(conversation.updatedAt, Date.now())}</span>
+          </button>
+          <span className="ryanbot-chat-actions">
+            <button
+              type="button"
+              className={conversation.pinned ? "ryanbot-chat-pin pinned" : "ryanbot-chat-pin"}
+              aria-label={conversation.pinned ? `Unpin "${conversation.title}"` : `Pin "${conversation.title}"`}
+              aria-pressed={conversation.pinned}
+              title={conversation.pinned ? "Unpin this chat" : "Pin this chat to the top"}
+              onClick={() => onPin(conversation)}
+            >
+              📌
+            </button>
+            <button
+              type="button"
+              className="ryanbot-chat-delete"
+              aria-label={`Delete "${conversation.title}"`}
+              title="Delete this chat"
+              onClick={() => onDelete(conversation)}
+            >
+              ×
+            </button>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
  * The message box: Enter sends, Shift+Enter starts a new line, and the mic types what you say. Pictures and files
  * come in by pasting, dropping them on the chat, or the 📎 button, and wait above the box until sent.
  * @param props.busy Whether RyanBot is still answering here.
@@ -797,7 +904,7 @@ function Composer({
         onPaste={onPaste}
         aria-label={`Message ${name}`}
       />
-      <DictationButton disabled={disabled} onError={onError} onText={(heard) => setText((before) => (before.trim() ? `${before.trimEnd()} ${heard}` : heard))} />
+      <DictationButton disabled={disabled} onError={onError} target={box} />
       {busy && onStop ? (
         <button type="button" className="ryanbot-send" onClick={onStop} aria-label="Stop" title={`Stop ${name}`}>
           ■

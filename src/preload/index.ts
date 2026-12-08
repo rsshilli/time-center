@@ -37,7 +37,6 @@ const api: TimeCenterApi = {
   showRecordingAudio: (id) => ipcRenderer.invoke(IPC.showRecordingAudio, id),
   askAboutCalls: (request) => ipcRenderer.invoke(IPC.askAboutCalls, request),
   getCallQuestions: () => ipcRenderer.invoke(IPC.getCallQuestions),
-  transcribeDictation: (wav) => ipcRenderer.invoke(IPC.transcribeDictation, wav),
   scanActionItems: (recordingId) => ipcRenderer.invoke(IPC.scanActionItems, recordingId),
   catchUpOnCall: (recordingId, minutes) => ipcRenderer.invoke(IPC.catchUpOnCall, recordingId, minutes),
   dismissSuggestion: (suggestion) => ipcRenderer.invoke(IPC.dismissSuggestion, suggestion),
@@ -78,6 +77,7 @@ const api: TimeCenterApi = {
   sendAssistantMessage: (conversationId, text, files) => ipcRenderer.invoke(IPC.sendAssistantMessage, conversationId, text, files ?? []),
   deleteAssistantConversation: (conversationId) => ipcRenderer.invoke(IPC.deleteAssistantConversation, conversationId),
   setAssistantYolo: (conversationId, yolo) => ipcRenderer.invoke(IPC.setAssistantYolo, conversationId, yolo),
+  setAssistantPinned: (conversationId, pinned) => ipcRenderer.invoke(IPC.setAssistantPinned, conversationId, pinned),
   undoAssistantStep: (messageId, index) => ipcRenderer.invoke(IPC.undoAssistantStep, messageId, index),
   approveAssistantCard: (approvalId, text, always) => ipcRenderer.invoke(IPC.approveAssistantCard, approvalId, text, always === true),
   listAlwaysCommands: () => ipcRenderer.invoke(IPC.listAlwaysCommands),
@@ -109,9 +109,8 @@ const api: TimeCenterApi = {
     };
   },
   getAudioDevices: () => ipcRenderer.invoke(IPC.getAudioDevices),
-  getMicrophone: () => ipcRenderer.invoke(IPC.getMicrophone),
-  setMicrophone: (uid) => ipcRenderer.invoke(IPC.setMicrophone, uid),
-  setSpeaker: (uid) => ipcRenderer.invoke(IPC.setSpeaker, uid),
+  startDictation: () => ipcRenderer.invoke(IPC.startDictation),
+  openSystemSettings: (pane) => ipcRenderer.invoke(IPC.openSystemSettings, pane),
 };
 
 contextBridge.exposeInMainWorld("timeCenter", api);

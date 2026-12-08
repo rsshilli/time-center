@@ -199,14 +199,8 @@ button:disabled {
   margin: 0;
 }
 
-.audio-settings select {
-  font: inherit;
-  font-weight: 400;
-  padding: 7px 9px;
-  border-radius: 7px;
-  border: 1px solid var(--line);
-  background: var(--bg);
-  color: var(--text);
+.audio-settings .audio-in-use {
+  margin: 0;
 }
 
 .audio-settings .hint {
@@ -809,25 +803,6 @@ button.link.total-name {
   place-items: center;
   background: transparent;
   color: var(--accent);
-}
-
-.mic-button.listening {
-  background: var(--bad);
-  border-color: var(--bad);
-  color: #fff;
-  animation: mic-pulse 1.2s ease-in-out infinite;
-}
-
-.mic-button.starting,
-.mic-button.transcribing {
-  color: var(--muted);
-  border-color: var(--line);
-}
-
-@keyframes mic-pulse {
-  50% {
-    box-shadow: 0 0 0 5px color-mix(in srgb, var(--bad) 25%, transparent);
-  }
 }
 
 .ask-controls {
@@ -2315,15 +2290,40 @@ button.sprint-status.doing {
    scroll here; the chat does, so the message box stays put at the bottom. */
 .ryanbot {
   display: grid;
-  grid-template-columns: 230px minmax(0, 1fr);
-  gap: 20px;
+  /* The chat list grows with the window (230 to 420 px) until you drag the divider; then --ryanbot-side holds your width. */
+  /* The min() keeps at least 360 px for the chat when a wide list meets a smaller window (9 px divider + 2 gaps = 25). */
+  grid-template-columns: min(var(--ryanbot-side, clamp(230px, 24vw, 420px)), max(180px, calc(100% - 385px))) 9px minmax(0, 1fr);
+  gap: 8px;
   height: calc(100vh - 92px);
 }
 
 .ryanbot-side {
   overflow-y: auto;
   padding-right: 4px;
-  border-right: 1px solid var(--line);
+}
+
+.ryanbot-resizer {
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.ryanbot-resizer::after {
+  content: "";
+  position: absolute;
+  inset: 0 4px;
+  background: var(--line);
+  transition: background 0.15s, inset 0.15s;
+}
+
+.ryanbot-resizer:hover::after,
+.ryanbot-resizer:focus-visible::after {
+  inset: 0 3px;
+  background: var(--accent);
+}
+
+.ryanbot-resizer:focus-visible {
+  outline: none;
 }
 
 .ryanbot-new {
@@ -2367,7 +2367,7 @@ button.sprint-status.doing {
   display: flex;
   flex-direction: column;
   width: 100%;
-  padding: 7px 26px 7px 10px;
+  padding: 7px 50px 7px 10px;
   border: none;
   background: none;
   color: var(--text);
@@ -2375,9 +2375,11 @@ button.sprint-status.doing {
 }
 
 .ryanbot-chat-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .ryanbot-chat-when,
@@ -2386,18 +2388,38 @@ button.sprint-status.doing {
   color: var(--muted);
 }
 
-.ryanbot-chat-delete {
+.ryanbot-chat-actions {
   position: absolute;
   top: 6px;
   right: 4px;
-  padding: 0 6px;
+  display: flex;
+}
+
+.ryanbot-chat-pin,
+.ryanbot-chat-delete {
+  padding: 0 5px;
   border: none;
   background: none;
   color: var(--muted);
   visibility: hidden;
 }
 
+.ryanbot-chat-pin {
+  font-size: 11px;
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+.ryanbot-chat-pin:hover,
+.ryanbot-chat-pin.pinned {
+  filter: none;
+  opacity: 1;
+}
+
+.ryanbot-chat-pin.pinned,
+.ryanbot-chats li:hover .ryanbot-chat-pin,
 .ryanbot-chats li:hover .ryanbot-chat-delete,
+.ryanbot-chat-pin:focus-visible,
 .ryanbot-chat-delete:focus-visible {
   visibility: visible;
 }
@@ -2954,7 +2976,8 @@ button.sprint-status.doing {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .ryanbot-side {
+  .ryanbot-side,
+  .ryanbot-resizer {
     display: none;
   }
 }

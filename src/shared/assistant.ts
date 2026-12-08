@@ -7,7 +7,7 @@ export const MAX_ASSISTANT_MESSAGE_CHARS = 8_000;
 export const CONVERSATIONS_SHOWN = 60;
 
 /** The longest conversation title kept. */
-export const MAX_TITLE_CHARS = 60;
+export const MAX_TITLE_CHARS = 140;
 
 /** A saved conversation with RyanBot, for the list down the side. */
 export interface AssistantConversation {
@@ -19,6 +19,8 @@ export interface AssistantConversation {
   taskId: number | null;
   /** YOLO: RyanBot runs everything without asking, except what other people would see. */
   yolo: boolean;
+  /** Kept at the top of the list. */
+  pinned: boolean;
 }
 
 /** Something RyanBot did while answering, shown as a line under its reply. */

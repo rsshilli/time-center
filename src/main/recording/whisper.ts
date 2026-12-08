@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createWriteStream, existsSync } from "node:fs";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { setPriority } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
@@ -53,7 +53,7 @@ export async function prepareWhisper(modelsDir: string, wait = true): Promise<{ 
   const whisper = WHISPER_CANDIDATES.find((path) => existsSync(path));
   if (!whisper) {
     throw new Error(
-      "whisper.cpp isn't installed, so calls and dictated questions can't be turned into text yet. Install it in Terminal with: brew install whisper-cpp",
+      "whisper.cpp isn't installed, so calls can't be turned into text yet. Install it in Terminal with: brew install whisper-cpp",
     );
   }
   const model = join(modelsDir, MODEL_FILE);
@@ -95,36 +95,6 @@ async function downloadModel(model: string): Promise<string> {
   }
   await rename(partial, model);
   return model;
-}
-
-/**
- * Turns a dictated question into text right away, at normal priority, so you aren't kept waiting behind a
- * call's chunks.
- * @param whisper whisper-cli.
- * @param model The model file.
- * @param audio The speech, a WAV file's bytes.
- * @param dir A folder for the file whisper reads; it is deleted afterwards.
- * @returns The words heard, without whisper's sound tags such as "[BLANK_AUDIO]".
- */
-export async function transcribeSpeech(whisper: string, model: string, audio: Uint8Array, dir: string): Promise<string> {
-  await mkdir(dir, { recursive: true });
-  const wav = join(dir, `dictation-${Date.now()}-${Math.random().toString(36).slice(2)}.wav`);
-  await writeFile(wav, audio);
-  try {
-    const segments = await runWhisper(whisper, model, wav, 0);
-    return cleanDictation(segments.map((segment) => segment.text).join(" "));
-  } finally {
-    await rm(wav, { force: true });
-  }
-}
-
-/**
- * Tidies dictated text: drops whisper's tags for sounds ("[BLANK_AUDIO]", "[Music]") and extra spaces.
- * @param text What whisper heard.
- * @returns The words.
- */
-export function cleanDictation(text: string): string {
-  return text.replace(/\[[^\]]*\]/g, " ").replace(/\s+/g, " ").trim();
 }
 
 /**

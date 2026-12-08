@@ -39,8 +39,6 @@ export interface RecordingIpcDependencies {
   ask(request: CallQuestionRequest): Promise<CallQuestion>;
   /** The questions asked before, newest first. */
   listQuestions(): CallQuestion[];
-  /** Turns dictated speech (WAV bytes) into text. */
-  dictate(wav: Uint8Array): Promise<string>;
   /** Each call's saved action items. */
   actionItems: Pick<ActionItemStore, "getItems">;
   /** Each call's speakers, and the people you've named. */
@@ -56,9 +54,6 @@ export interface RecordingIpcDependencies {
 
 /** The longest question accepted, typed or dictated. */
 export const MAX_QUESTION_CHARS = 2_000;
-
-/** The biggest dictation accepted: a bit over two minutes of 16 kHz 16-bit mono. */
-export const MAX_DICTATION_BYTES = 5_000_000;
 
 /**
  * Answers the Today screen's requests for the day's calls and their transcripts.
@@ -76,7 +71,6 @@ export function registerRecordingIpc(deps: RecordingIpcDependencies): void {
   });
   ipcMain.handle(IPC.askAboutCalls, (_event, request: unknown) => deps.ask(assertQuestionRequest(request)));
   ipcMain.handle(IPC.getCallQuestions, () => deps.listQuestions());
-  ipcMain.handle(IPC.transcribeDictation, (_event, wav: unknown) => deps.dictate(assertDictation(wav)));
   ipcMain.handle(IPC.scanActionItems, (_event, id: unknown) => deps.scanActionItems(assertRowId(id)));
   ipcMain.handle(IPC.catchUpOnCall, (_event, id: unknown, minutes: unknown) => deps.catchUp(assertRowId(id), assertCatchUpMinutes(minutes)));
   ipcMain.handle(IPC.dismissSuggestion, (_event, suggestion: unknown) => deps.dismissed.dismiss(assertSuggestionRef(suggestion), deps.now()));
@@ -104,22 +98,6 @@ export function assertQuestionRequest(value: unknown): CallQuestionRequest {
     throw new Error("Choose a call to ask about.");
   }
   return { question: request.question, scope: request.scope as CallQuestionScope, at: assertMoment(request.at), recordingId };
-}
-
-/**
- * Checks dictated audio sent by the renderer: a WAV file, not too big.
- * @param value What it sent.
- * @returns The bytes.
- */
-export function assertDictation(value: unknown): Uint8Array {
-  const bytes = value instanceof ArrayBuffer ? new Uint8Array(value) : value instanceof Uint8Array ? value : null;
-  if (!bytes || bytes.byteLength < 44 || new TextDecoder().decode(bytes.subarray(0, 4)) !== "RIFF") {
-    throw new Error("That recording wasn't a WAV file.");
-  }
-  if (bytes.byteLength > MAX_DICTATION_BYTES) {
-    throw new Error("That recording is too long; keep a question under two minutes.");
-  }
-  return bytes;
 }
 
 /**

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { CallQuestion, CallQuestionScope, CallQuestionTodo, CallRecording } from "../shared/ipc";
 import { readableError } from "./CalendarSettings";
 import { startOfDay } from "./day";
@@ -291,14 +291,12 @@ export function QuestionInput({
     }
   };
 
-  /** Adds dictated words to whatever is already typed. */
-  const addDictation = (text: string) => {
-    setQuestion((typed) => (typed.trim() === "" ? text : `${typed.trimEnd()} ${text}`));
-  };
+  const box = useRef<HTMLTextAreaElement>(null);
 
   return (
     <div className="ask-input">
       <textarea
+        ref={box}
         value={question}
         rows={2}
         placeholder={placeholder}
@@ -310,7 +308,7 @@ export function QuestionInput({
         onKeyDown={onKeyDown}
         onFocus={onFocus}
       />
-      <DictationButton onText={addDictation} onError={onError} disabled={asking} />
+      <DictationButton target={box} onError={onError} disabled={asking} />
     </div>
   );
 }

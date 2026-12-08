@@ -1,71 +1,72 @@
 import { execFile } from "node:child_process";
-import { ipcMain } from "electron";
-import { MICROPHONE_SETTING, readMicrophoneChoice, type AudioDevice, type AudioDevices, type MicrophoneChoice } from "../../shared/audio";
-import { IPC } from "../../shared/ipc";
-
-/** Where settings are kept. */
-interface Settings {
-  getSetting(key: string): string | null;
-  setSetting(key: string, value: string | null): void;
-}
+import { BrowserWindow, Menu, ipcMain, shell, type WebContents } from "electron";
+import type { AudioDevice, AudioDevices } from "../../shared/audio";
+import { IPC, type SystemSettingsPane } from "../../shared/ipc";
 
 /** What the Audio settings need from the rest of the app. */
 export interface AudioDeps {
-  settings: Settings;
   /** Runs the audio-devices helper (native/AudioDevices.swift) and answers with what it printed. */
   runHelper(args: string[]): Promise<string>;
 }
 
+/** The System Settings panes Time Center opens, by name; nothing else can be asked for. */
+export const SYSTEM_SETTINGS_URLS: Record<SystemSettingsPane, string> = {
+  sound: "x-apple.systempreferences:com.apple.Sound-Settings.extension",
+  keyboard: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension",
+};
+
 /**
- * Answers the Audio section of Settings: lists microphones and speakers, keeps the picked microphone, and
- * switches the Mac's speaker.
- * @param deps The settings store and the helper.
+ * Answers the Audio section of Settings and the mic buttons: lists the Mac's microphones (the default one is what
+ * Mac Dictation and the call recorder hear), starts Mac Dictation, and opens the Mac's Sound or Keyboard settings.
+ * @param deps The helper.
  */
 export function registerAudioIpc(deps: AudioDeps): void {
   ipcMain.handle(IPC.getAudioDevices, () => audioDevices(deps));
-  ipcMain.handle(IPC.getMicrophone, () => readMicrophoneChoice(deps.settings.getSetting(MICROPHONE_SETTING)));
-  ipcMain.handle(IPC.setMicrophone, async (_event, uid: unknown) => {
-    await chooseMicrophone(deps, uid);
-    return audioDevices(deps);
-  });
-  ipcMain.handle(IPC.setSpeaker, async (_event, uid: unknown) => {
-    if (typeof uid !== "string" || uid === "") {
-      throw new Error("Pick a speaker.");
-    }
-    parseHelperReply(await deps.runHelper(["set-output", uid]));
-    return audioDevices(deps);
-  });
+  ipcMain.handle(IPC.startDictation, (event) => startMacDictation(event.sender));
+  ipcMain.handle(IPC.openSystemSettings, (_event, pane: unknown) => openSystemSettings(pane));
 }
 
 /**
- * Lists the devices with the picked microphone.
- * @param deps The settings store and the helper.
+ * Lists the Mac's microphones.
+ * @param deps The helper.
  * @returns What Settings shows.
  */
 export async function audioDevices(deps: AudioDeps): Promise<AudioDevices> {
-  const listed = parseDeviceList(await deps.runHelper(["list"]));
-  return { ...listed, microphone: readMicrophoneChoice(deps.settings.getSetting(MICROPHONE_SETTING)) };
+  return parseDeviceList(await deps.runHelper(["list"]));
 }
 
 /**
- * Keeps the microphone picked in Settings, or goes back to the Mac's default.
- * @param deps The settings store and the helper.
- * @param uid The microphone's uid, or "" / null for the Mac's default.
+ * Starts Mac Dictation in the window that asked, the same as Edit → Start Dictation…: macOS listens on the Mac's
+ * default microphone and types the words into the focused text box as they are spoken, until Esc or a click
+ * elsewhere. The renderer focuses its text box first. AppKit's startDictation: is sent up the responder chain, so it
+ * needs the window to be the key window.
+ * @param sender The page that asked.
  */
-export async function chooseMicrophone(deps: AudioDeps, uid: unknown): Promise<void> {
-  if (uid === null || uid === "") {
-    deps.settings.setSetting(MICROPHONE_SETTING, null);
-    return;
+export function startMacDictation(sender: WebContents): void {
+  BrowserWindow.fromWebContents(sender)?.focus();
+  sender.focus();
+  Menu.sendActionToFirstResponder("startDictation:");
+}
+
+/**
+ * Opens one of the Mac's System Settings panes.
+ * @param pane "sound" (pick the microphone) or "keyboard" (turn on Dictation).
+ */
+export async function openSystemSettings(pane: unknown): Promise<void> {
+  if (typeof pane !== "string" || !Object.hasOwn(SYSTEM_SETTINGS_URLS, pane)) {
+    throw new Error("Not a settings page Time Center opens.");
   }
-  if (typeof uid !== "string") {
-    throw new Error("Pick a microphone.");
-  }
-  const device = parseDeviceList(await deps.runHelper(["list"])).inputs.find((input) => input.uid === uid);
-  if (!device) {
-    throw new Error("That microphone isn't connected any more.");
-  }
-  const choice: MicrophoneChoice = { uid: device.uid, name: device.name };
-  deps.settings.setSetting(MICROPHONE_SETTING, JSON.stringify(choice));
+  await shell.openExternal(SYSTEM_SETTINGS_URLS[pane as SystemSettingsPane]);
+}
+
+/**
+ * Reads the helper's `list` reply.
+ * @param output What it printed.
+ * @returns The microphones.
+ */
+export function parseDeviceList(output: string): AudioDevices {
+  const value = parseHelperReply(output);
+  return { inputs: readDevices(value.inputs) };
 }
 
 /**
@@ -78,10 +79,10 @@ function parseHelperReply(output: string): Record<string, unknown> {
   try {
     value = JSON.parse(output.trim().split("\n").pop() ?? "");
   } catch {
-    throw new Error("Couldn't read the list of sound devices.");
+    throw new Error("Couldn't read the list of microphones.");
   }
   if (typeof value !== "object" || value === null) {
-    throw new Error("Couldn't read the list of sound devices.");
+    throw new Error("Couldn't read the list of microphones.");
   }
   const reply = value as Record<string, unknown>;
   if (typeof reply.error === "string") {
@@ -91,17 +92,7 @@ function parseHelperReply(output: string): Record<string, unknown> {
 }
 
 /**
- * Reads the helper's `list` reply.
- * @param output What it printed.
- * @returns The microphones and speakers.
- */
-export function parseDeviceList(output: string): { inputs: AudioDevice[]; outputs: AudioDevice[] } {
-  const value = parseHelperReply(output);
-  return { inputs: readDevices(value.inputs), outputs: readDevices(value.outputs) };
-}
-
-/**
- * Keeps the well-formed devices from one side of the list, sorted by name.
+ * Keeps the well-formed devices from the list, sorted by name.
  * @param value The helper's array.
  * @returns The devices.
  */
@@ -126,7 +117,7 @@ export function runAudioHelper(binaryPath: string, args: string[]): Promise<stri
   return new Promise((resolve, reject) => {
     execFile(binaryPath, args, { timeout: 10_000 }, (error, stdout) => {
       if (error && !stdout.includes("\"error\"")) {
-        reject(new Error(`Couldn't read the sound devices: ${error.message}`));
+        reject(new Error(`Couldn't read the microphones: ${error.message}`));
         return;
       }
       resolve(stdout);

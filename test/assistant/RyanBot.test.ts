@@ -433,6 +433,16 @@ describe("RyanBot", () => {
     await merge.done;
   });
 
+  it("should pin and unpin a chat, and refuse one that is gone", async () => {
+    const first = bot.send(null, "Hi");
+    await first.done;
+    bot.setPinned(first.conversationId, true);
+    expect(bot.thread(first.conversationId)!.conversation.pinned).toBe(true);
+    bot.setPinned(first.conversationId, false);
+    expect(bot.thread(first.conversationId)!.conversation.pinned).toBe(false);
+    expect(() => bot.setPinned(99999, true)).toThrow("That chat is gone.");
+  });
+
   it("should run a YOLO chat's commands without a card but still ask before a push", async () => {
     const first = bot.send(null, "Hi");
     await first.done;

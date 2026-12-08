@@ -340,10 +340,6 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
         config.sampleRate = Int(RATE)
         config.channelCount = 1
         config.captureMicrophone = micAllowed
-        // The microphone picked in Time Center's Settings; one that isn't connected leaves the Mac's default.
-        if let micUID, AVCaptureDevice(uniqueID: micUID) != nil {
-            config.microphoneCaptureDeviceID = micUID
-        }
         // Audio only; the API needs a video side, so it is made as small and slow as it allows.
         config.width = 2
         config.height = 2
@@ -457,7 +453,7 @@ final class MixResult: @unchecked Sendable {
 
 let args = CommandLine.arguments
 guard args.count >= 2 else {
-    fail("usage: meeting-recorder <out-dir> [--mic <uid>] | meeting-recorder --mix <dir>")
+    fail("usage: meeting-recorder <out-dir> | meeting-recorder --mix <dir>")
 }
 // Mix-only: a folder left with me.m4a / them.m4a (recorded before calls were mixed, or a mix that failed).
 // When each side's first sound came isn't known any more, so both start at 0, which can be up to a second off.
@@ -472,8 +468,6 @@ if args[1] == "--mix" {
     exit(!sides.isEmpty && mixFiles(sides, into: dir.appendingPathComponent("call.m4a")) ? 0 : 1)
 }
 let outDir = URL(fileURLWithPath: args[1], isDirectory: true)
-// `<out-dir> --mic <uid>`: record that microphone (AVCaptureDevice.uniqueID) instead of the Mac's default.
-let micUID: String? = args.count >= 4 && args[2] == "--mic" ? args[3] : nil
 do {
     try FileManager.default.createDirectory(
         at: outDir.appendingPathComponent("chunks", isDirectory: true), withIntermediateDirectories: true)

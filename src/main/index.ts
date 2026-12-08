@@ -44,10 +44,10 @@ import { TIME_ZONE_NOTIFICATION, followSystemTimeZone, macTimeZoneDeps } from ".
 import { RULES_SETTING, registerIpcHandlers } from "./ipcHandlers";
 import { buildWorkLog, type WorkPeriod } from "./recording/workLog";
 import { AssistantStore } from "./assistant/AssistantStore";
+import { titleFrom } from "../shared/assistant";
 import { carryOutApproval } from "./assistant/approvals";
 import { registerAssistantIpc } from "./assistant/assistantIpc";
 import { registerAudioIpc, runAudioHelper } from "./audio/audioDevices";
-import { MICROPHONE_SETTING, readMicrophoneChoice } from "../shared/audio";
 import { RyanBot } from "./assistant/RyanBot";
 import { AlwaysCommands } from "./assistant/alwaysCommands";
 import { ClaudeAgent, macAgentDeps } from "./assistant/ClaudeAgent";
@@ -74,7 +74,7 @@ import { bestMeeting, isSoloTime } from "./recording/callMeeting";
 import { registerRecordingIpc } from "./recording/recordingIpc";
 import { RecordingStore, type StoredRecording } from "./recording/RecordingStore";
 import { Transcriber, type TranscriberDeps } from "./recording/Transcriber";
-import { cancelWhisper, prepareWhisper, runWhisper, transcribeSpeech } from "./recording/whisper";
+import { cancelWhisper, prepareWhisper, runWhisper } from "./recording/whisper";
 import { CallQuestionStore } from "./recording/CallQuestionStore";
 import { DismissedSuggestions } from "./recording/DismissedSuggestions";
 import { catchUp } from "./recording/catchUp";
@@ -206,7 +206,7 @@ async function main(): Promise<void> {
   const recorder = new RecordingController({
     store: recordings,
     startRecorder: (folder, events) =>
-      startRecorder(helperPath("meeting-recorder"), folder, events, readMicrophoneChoice(store.getSetting(MICROPHONE_SETTING))?.uid ?? null),
+      startRecorder(helperPath("meeting-recorder"), folder, events),
     transcribe: (id, chunk) => transcriber.add(id, chunk),
     onFinished: (id) => {
       const recording = recordings.getRecording(id);
@@ -348,10 +348,6 @@ async function main(): Promise<void> {
     countUnread: countUnreadChunks,
     ask: (request) => askCalls(request),
     listQuestions: () => callQuestions.listQuestions(QUESTIONS_SHOWN),
-    dictate: async (wav) => {
-      const { whisper, model } = await prepareWhisper(join(app.getPath("userData"), "models"), false);
-      return transcribeSpeech(whisper, model, wav, join(app.getPath("temp"), "time-center-dictation"));
-    },
     actionItems,
     scanActionItems: (recordingId) => actionItemFinder.scan(recordingId),
     catchUp: (recordingId, minutes) =>
@@ -442,6 +438,7 @@ async function main(): Promise<void> {
   const assistantStore = new AssistantStore(store.db);
   const attachments = new AttachmentStore(join(app.getPath("userData"), "assistant-files"), shrinkImage);
   assistantStore.failStuckApprovals();
+  assistantStore.lengthenTitles(titleFrom);
   /** Tells the open window a conversation (or, with 0, the task list) changed. */
   const assistantChanged = (conversationId: number) => {
     for (const window of BrowserWindow.getAllWindows()) {
@@ -501,7 +498,7 @@ async function main(): Promise<void> {
     },
     now: () => Date.now(),
   });
-  registerAudioIpc({ settings: store, runHelper: (args) => runAudioHelper(helperPath("audio-devices"), args) });
+  registerAudioIpc({ runHelper: (args) => runAudioHelper(helperPath("audio-devices"), args) });
   const taskNotices = new Set<Notification>();
   const tasks = new TaskRunner({
     store: assistantStore,

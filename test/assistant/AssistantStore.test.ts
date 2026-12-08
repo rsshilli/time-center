@@ -20,6 +20,41 @@ describe("AssistantStore", () => {
     store.close();
   });
 
+  it("should lengthen chat names cut short under the old limit from their first message", () => {
+    const long = "Check PR 6500 comments and tell me which ones still need an answer from me before the release";
+    const cut = assistant.createConversation(`${long.slice(0, 59)}…`, NOW);
+    assistant.addMessage(cut, "user", [{ type: "text", text: long }], NOW);
+    const short = assistant.createConversation("Short one", NOW);
+    assistant.addMessage(short, "user", [{ type: "text", text: "Short one" }], NOW);
+    const task = assistant.createConversation("End-of-day summ…", NOW, 7);
+    assistant.addMessage(task, "user", [{ type: "text", text: "End-of-day summary of everything" }], NOW);
+    const noMessage = assistant.createConversation("Lost words…", NOW);
+    const picture = assistant.createConversation("photo-of-the-whiteboard-from-…", NOW);
+    assistant.addMessage(picture, "user", [{ type: "attachment", name: "photo.png" }], NOW);
+
+    expect(assistant.lengthenTitles((text) => text)).toBe(1);
+    expect(assistant.getConversation(cut)?.title).toBe(long);
+    expect(assistant.getConversation(short)?.title).toBe("Short one");
+    expect(assistant.getConversation(task)?.title).toBe("End-of-day summ…");
+    expect(assistant.getConversation(noMessage)?.title).toBe("Lost words…");
+    expect(assistant.getConversation(picture)?.title).toBe("photo-of-the-whiteboard-from-…");
+    expect(assistant.lengthenTitles((text) => text)).toBe(0);
+  });
+
+  it("should list pinned conversations first and always, however many others there are", () => {
+    const old = assistant.createConversation("Old but pinned", NOW);
+    const middle = assistant.createConversation("Middle", NOW + MIN);
+    const newest = assistant.createConversation("Newest", NOW + 2 * MIN);
+    assistant.setPinned(old, true);
+
+    expect(assistant.listConversations(1).map((conversation) => conversation.id)).toEqual([old, newest]);
+    expect(assistant.getConversation(old)?.pinned).toBe(true);
+    expect(assistant.getConversation(middle)?.pinned).toBe(false);
+
+    assistant.setPinned(old, false);
+    expect(assistant.listConversations(10).map((conversation) => conversation.id)).toEqual([newest, middle, old]);
+  });
+
   it("should list conversations most recently used first", () => {
     const first = assistant.createConversation("First", NOW);
     const second = assistant.createConversation("Second", NOW + MIN);

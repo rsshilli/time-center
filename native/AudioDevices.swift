@@ -1,12 +1,9 @@
-// Lists the Mac's microphones and speakers, and switches the Mac's sound output, for Time Center's Settings.
+// Tells Time Center's Settings which microphone the Mac uses by default: the one Mac Dictation (the mic button)
+// and the call recorder listen on. It is changed in the Mac's Sound settings, not here.
 //
-//   audio-devices list                 prints one JSON line:
-//     {"inputs":[{"uid":…,"name":…,"isDefault":true}], "outputs":[…]}
-//   audio-devices set-output <uid>     makes that speaker the Mac's output (the same as the Sound menu)
-//                                      and prints {"ok":true}
+//   audio-devices list    prints one JSON line: {"inputs":[{"uid":…,"name":…,"isDefault":true}, …]}
 //
-// A device's uid is CoreAudio's unique id; for a microphone it is also AVCaptureDevice.uniqueID, which is what
-// the call recorder (MeetingRecorder.swift, --mic) and ScreenCaptureKit take. Errors print {"error":"…"}, exit 1.
+// Errors print {"error":"…"} and exit 1.
 
 import CoreAudio
 import Foundation
@@ -24,7 +21,7 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
-/// The address of a property on the whole system or a device, in the main scope.
+/// The address of a property on the whole system or a device, in the main element.
 func address(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
     AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
 }
@@ -43,9 +40,9 @@ func allDevices() -> [AudioDeviceID] {
     return ids
 }
 
-/// The system's current default device for input or output.
-func defaultDevice(_ selector: AudioObjectPropertySelector) -> AudioDeviceID {
-    var where_ = address(selector)
+/// The system's current default microphone.
+func defaultInput() -> AudioDeviceID {
+    var where_ = address(kAudioHardwarePropertyDefaultInputDevice)
     var id = AudioDeviceID(0)
     var size = UInt32(MemoryLayout<AudioDeviceID>.size)
     AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &where_, 0, nil, &size, &id)
@@ -63,9 +60,9 @@ func text(_ id: AudioDeviceID, _ selector: AudioObjectPropertySelector) -> Strin
     return value.takeRetainedValue() as String
 }
 
-/// How many channels a device has on one side (input or output).
-func channels(_ id: AudioDeviceID, _ scope: AudioObjectPropertyScope) -> Int {
-    var where_ = address(kAudioDevicePropertyStreamConfiguration, scope)
+/// How many input channels a device has (0 for a speaker).
+func inputChannels(_ id: AudioDeviceID) -> Int {
+    var where_ = address(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeInput)
     var size: UInt32 = 0
     guard AudioObjectGetPropertyDataSize(id, &where_, 0, nil, &size) == noErr, size > 0 else {
         return 0
@@ -79,11 +76,11 @@ func channels(_ id: AudioDeviceID, _ scope: AudioObjectPropertyScope) -> Int {
     return list.reduce(0) { $0 + Int($1.mNumberChannels) }
 }
 
-/// The devices with channels on one side, the default marked.
-func devices(_ scope: AudioObjectPropertyScope, defaultSelector: AudioObjectPropertySelector) -> [[String: Any]] {
-    let current = defaultDevice(defaultSelector)
+/// The microphones, with the Mac's default marked.
+func microphones() -> [[String: Any]] {
+    let current = defaultInput()
     return allDevices().compactMap { id in
-        guard channels(id, scope) > 0, let uid = text(id, kAudioDevicePropertyDeviceUID),
+        guard inputChannels(id) > 0, let uid = text(id, kAudioDevicePropertyDeviceUID),
               let name = text(id, kAudioObjectPropertyName) else {
             return nil
         }
@@ -91,28 +88,9 @@ func devices(_ scope: AudioObjectPropertyScope, defaultSelector: AudioObjectProp
     }
 }
 
-/// Makes the speaker with this uid the Mac's sound output.
-func setOutput(_ uid: String) {
-    guard let id = allDevices().first(where: { text($0, kAudioDevicePropertyDeviceUID) == uid && channels($0, kAudioObjectPropertyScopeOutput) > 0 }) else {
-        fail("That speaker isn't connected any more.")
-    }
-    var where_ = address(kAudioHardwarePropertyDefaultOutputDevice)
-    var value = id
-    let status = AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &where_, 0, nil, UInt32(MemoryLayout<AudioDeviceID>.size), &value)
-    guard status == noErr else {
-        fail("macOS didn't switch the speaker (error \(status)).")
-    }
-    say(["ok": true])
-}
-
 let args = CommandLine.arguments
 if args.count >= 2 && args[1] == "list" {
-    say([
-        "inputs": devices(kAudioObjectPropertyScopeInput, defaultSelector: kAudioHardwarePropertyDefaultInputDevice),
-        "outputs": devices(kAudioObjectPropertyScopeOutput, defaultSelector: kAudioHardwarePropertyDefaultOutputDevice),
-    ])
-} else if args.count >= 3 && args[1] == "set-output" {
-    setOutput(args[2])
+    say(["inputs": microphones()])
 } else {
-    fail("usage: audio-devices list | audio-devices set-output <uid>")
+    fail("usage: audio-devices list")
 }
