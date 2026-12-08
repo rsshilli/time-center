@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { readableError } from "./CalendarSettings";
+import { openMicrophone } from "./microphone";
 import { DICTATION_SAMPLE_RATE, encodeWav } from "./wav";
 
 /** Held at least this long, the button is push-to-talk: letting go stops. A shorter press toggles. */
@@ -76,7 +77,7 @@ export function DictationButton({
     moveTo("starting");
     onError(null);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+      const { stream } = await openMicrophone();
       const context = new AudioContext({ sampleRate: DICTATION_SAMPLE_RATE });
       const source = context.createMediaStreamSource(stream);
       // ScriptProcessor is deprecated but needs no separate worklet file, and a question is short.
@@ -96,7 +97,7 @@ export function DictationButton({
     } catch (caught) {
       if (mine === generation.current) {
         moveTo("idle");
-        onError(`Couldn't use the microphone: ${readableError(caught)}. Check Microphone in the Permissions tab.`);
+        onError(`Couldn't use the microphone: ${readableError(caught)}. Check Microphone in the Permissions tab, and which microphone is picked in Settings → Audio.`);
       }
     }
   };
@@ -124,7 +125,7 @@ export function DictationButton({
         return;
       }
       if (text === "") {
-        onError("Didn't catch any words. Try again a little closer to the mic.");
+        onError("Didn't catch any words. Try again closer to the mic, or check which microphone is picked in Settings → Audio.");
       } else {
         onText(text);
       }

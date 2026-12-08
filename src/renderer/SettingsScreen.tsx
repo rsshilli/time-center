@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { BackupSettingsInput, BackupStatus } from "../shared/ipc";
 import { AlwaysCommandsSettings } from "./AlwaysCommandsSettings";
+import { AudioSettings } from "./AudioSettings";
 import { BotNameSettings } from "./BotNameSettings";
 import { CalendarSettings } from "./CalendarSettings";
 import { IgnoredAppsEditor } from "./IgnoredAppsEditor";
@@ -84,6 +85,7 @@ export function SettingsScreen() {
       <CalendarSettings />
       <MeetingTypeSettings />
       <JiraSettings />
+      <AudioSettings />
       <VoiceSettings />
       <section className="backup-settings">
         <h1>Weekly backup</h1>

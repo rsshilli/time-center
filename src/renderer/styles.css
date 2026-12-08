@@ -199,6 +199,41 @@ button:disabled {
   margin: 0;
 }
 
+.audio-settings select {
+  font: inherit;
+  font-weight: 400;
+  padding: 7px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+}
+
+.audio-settings .hint {
+  margin: 0;
+}
+
+.mic-level {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.mic-meter {
+  width: 100%;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.mic-meter i {
+  display: block;
+  height: 100%;
+  background: var(--ok, #2e9d5b);
+  transition: width 80ms linear;
+}
+
 .settings-screen > section > :last-child {
   margin-bottom: 0;
 }

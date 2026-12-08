@@ -1,5 +1,6 @@
 import type { NewAttachment } from "./attachments";
 import type { AssistantConversation, AssistantTask, AssistantThread } from "./assistant";
+import type { AudioDevices, MicrophoneChoice } from "./audio";
 import type { ChatAsk, ChatTicket } from "./chatMessage";
 
 /** The macOS permissions the app needs, in the order the onboarding screen shows them. */
@@ -734,6 +735,10 @@ export const IPC = {
   openAssistantAttachment: "assistant:open-attachment",
   setBotName: "assistant:set-name",
   botNameChanged: "assistant:name-changed",
+  getAudioDevices: "audio:devices",
+  getMicrophone: "audio:microphone",
+  setMicrophone: "audio:set-microphone",
+  setSpeaker: "audio:set-speaker",
 } as const;
 
 /** The API the preload script exposes to the renderer as `window.timeCenter`. */
@@ -915,4 +920,12 @@ export interface TimeCenterApi {
   setBotName(name: string): Promise<string>;
   /** Calls back with the new name whenever it changes; returns a function that stops it. */
   onBotNameChanged(callback: (name: string) => void): () => void;
+  /** The Mac's microphones and speakers, with the microphone picked in Settings. */
+  getAudioDevices(): Promise<AudioDevices>;
+  /** The microphone picked in Settings, or null for the Mac's default. */
+  getMicrophone(): Promise<MicrophoneChoice | null>;
+  /** Picks the microphone for dictation and calls ("" for the Mac's default); answers with the new list. */
+  setMicrophone(uid: string): Promise<AudioDevices>;
+  /** Switches the Mac's sound output; answers with the new list. */
+  setSpeaker(uid: string): Promise<AudioDevices>;
 }

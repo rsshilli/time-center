@@ -46,6 +46,8 @@ import { buildWorkLog, type WorkPeriod } from "./recording/workLog";
 import { AssistantStore } from "./assistant/AssistantStore";
 import { carryOutApproval } from "./assistant/approvals";
 import { registerAssistantIpc } from "./assistant/assistantIpc";
+import { registerAudioIpc, runAudioHelper } from "./audio/audioDevices";
+import { MICROPHONE_SETTING, readMicrophoneChoice } from "../shared/audio";
 import { RyanBot } from "./assistant/RyanBot";
 import { AlwaysCommands } from "./assistant/alwaysCommands";
 import { ClaudeAgent, macAgentDeps } from "./assistant/ClaudeAgent";
@@ -203,7 +205,8 @@ async function main(): Promise<void> {
   };
   const recorder = new RecordingController({
     store: recordings,
-    startRecorder: (folder, events) => startRecorder(helperPath("meeting-recorder"), folder, events),
+    startRecorder: (folder, events) =>
+      startRecorder(helperPath("meeting-recorder"), folder, events, readMicrophoneChoice(store.getSetting(MICROPHONE_SETTING))?.uid ?? null),
     transcribe: (id, chunk) => transcriber.add(id, chunk),
     onFinished: (id) => {
       const recording = recordings.getRecording(id);
@@ -498,6 +501,7 @@ async function main(): Promise<void> {
     },
     now: () => Date.now(),
   });
+  registerAudioIpc({ settings: store, runHelper: (args) => runAudioHelper(helperPath("audio-devices"), args) });
   const taskNotices = new Set<Notification>();
   const tasks = new TaskRunner({
     store: assistantStore,
@@ -814,11 +818,12 @@ function showJoinFailure(message: string): void {
 
 /**
  * Finds a compiled Swift helper.
- * @param name "active-window" (the front-window reader) or "meeting-recorder" (the call recorder).
+ * @param name "active-window" (the front-window reader), "meeting-recorder" (the call recorder) or
+ *   "audio-devices" (lists microphones and speakers, switches the speaker).
  * @returns Contents/Resources/bin in the packaged app (electron-builder extraResources); in dev, the
  *   copy built by `npm run native`.
  */
-function helperPath(name: "active-window" | "meeting-recorder" = "active-window"): string {
+function helperPath(name: "active-window" | "meeting-recorder" | "audio-devices" = "active-window"): string {
   return app.isPackaged
     ? join(process.resourcesPath, "bin", name)
     : join(app.getAppPath(), "resources/bin", name);

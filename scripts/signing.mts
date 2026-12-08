@@ -99,7 +99,7 @@ function setup(): void {
 function sign(appPath: string): void {
   const identity = findAppleDevelopmentIdentity() ?? localIdentity();
   // --deep covers nested bundles only, not loose executables in Resources, so sign our helpers first.
-  for (const name of ["active-window", "meeting-recorder"]) {
+  for (const name of ["active-window", "meeting-recorder", "audio-devices"]) {
     const helper = join(appPath, "Contents/Resources/bin", name);
     if (existsSync(helper)) {
       execFileSync("codesign", ["--force", "--sign", identity.hash, ...identity.keychainArgs, helper], {

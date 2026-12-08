@@ -1,4 +1,11 @@
-import { chunkFromFileName, parseRecorderLine } from "../../src/main/recording/recorderProcess";
+import { chunkFromFileName, parseRecorderLine, recorderArgs } from "../../src/main/recording/recorderProcess";
+
+describe("recorderArgs", () => {
+  it("should pass the picked microphone after the folder, and nothing for the Mac's default", () => {
+    expect(recorderArgs("/tmp/rec", "BuiltInMicrophoneDevice")).toEqual(["/tmp/rec", "--mic", "BuiltInMicrophoneDevice"]);
+    expect(recorderArgs("/tmp/rec", null)).toEqual(["/tmp/rec"]);
+  });
+});
 
 describe("parseRecorderLine", () => {
   it("should read the lines the Swift recorder really prints", () => {

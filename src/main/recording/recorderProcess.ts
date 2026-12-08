@@ -38,10 +38,11 @@ export type RecorderMessage =
  * @param binaryPath The compiled helper.
  * @param folder Where me.m4a, them.m4a and chunks/ go.
  * @param events Called as it reports.
+ * @param microphoneUid The microphone picked in Settings, or null for the Mac's default.
  * @returns A handle to stop it.
  */
-export function startRecorder(binaryPath: string, folder: string, events: RecorderEvents): RecorderHandle {
-  const child = spawn(binaryPath, [folder], { stdio: ["pipe", "pipe", "inherit"] });
+export function startRecorder(binaryPath: string, folder: string, events: RecorderEvents, microphoneUid: string | null = null): RecorderHandle {
+  const child = spawn(binaryPath, recorderArgs(folder, microphoneUid), { stdio: ["pipe", "pipe", "inherit"] });
   child.stdin.on("error", () => {});
   let lastError: string | null = null;
   let exited = false;
@@ -71,6 +72,16 @@ export function startRecorder(binaryPath: string, folder: string, events: Record
       child.stdin.end();
     },
   };
+}
+
+/**
+ * The recorder's arguments.
+ * @param folder Where its files go.
+ * @param microphoneUid The microphone to record, or null for the Mac's default.
+ * @returns `<folder>`, then `--mic <uid>` when one was picked.
+ */
+export function recorderArgs(folder: string, microphoneUid: string | null): string[] {
+  return microphoneUid ? [folder, "--mic", microphoneUid] : [folder];
 }
 
 /**

@@ -108,6 +108,10 @@ const api: TimeCenterApi = {
       ipcRenderer.removeListener(IPC.botNameChanged, listener);
     };
   },
+  getAudioDevices: () => ipcRenderer.invoke(IPC.getAudioDevices),
+  getMicrophone: () => ipcRenderer.invoke(IPC.getMicrophone),
+  setMicrophone: (uid) => ipcRenderer.invoke(IPC.setMicrophone, uid),
+  setSpeaker: (uid) => ipcRenderer.invoke(IPC.setSpeaker, uid),
 };
 
 contextBridge.exposeInMainWorld("timeCenter", api);

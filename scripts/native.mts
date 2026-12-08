@@ -9,6 +9,7 @@ import { mkdirSync } from "node:fs";
 const HELPERS = [
   { source: "native/ActiveWindow.swift", output: "resources/bin/active-window", target: "arm64-apple-macos14" },
   { source: "native/MeetingRecorder.swift", output: "resources/bin/meeting-recorder", target: "arm64-apple-macos15" },
+  { source: "native/AudioDevices.swift", output: "resources/bin/audio-devices", target: "arm64-apple-macos14" },
 ];
 
 /**
