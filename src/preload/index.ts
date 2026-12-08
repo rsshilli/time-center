@@ -77,6 +77,7 @@ const api: TimeCenterApi = {
   getAssistantThread: (conversationId) => ipcRenderer.invoke(IPC.getAssistantThread, conversationId),
   sendAssistantMessage: (conversationId, text, files) => ipcRenderer.invoke(IPC.sendAssistantMessage, conversationId, text, files ?? []),
   deleteAssistantConversation: (conversationId) => ipcRenderer.invoke(IPC.deleteAssistantConversation, conversationId),
+  setAssistantYolo: (conversationId, yolo) => ipcRenderer.invoke(IPC.setAssistantYolo, conversationId, yolo),
   undoAssistantStep: (messageId, index) => ipcRenderer.invoke(IPC.undoAssistantStep, messageId, index),
   approveAssistantCard: (approvalId, text, always) => ipcRenderer.invoke(IPC.approveAssistantCard, approvalId, text, always === true),
   listAlwaysCommands: () => ipcRenderer.invoke(IPC.listAlwaysCommands),

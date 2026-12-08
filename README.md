@@ -36,7 +36,16 @@ which Claude reads for action items. A TODO you hand to Claude (a Cowork task or
   tasks, until you remove it under Settings → "Commands RyanBot may always run". Only a fixed list of look-only
   commands can get a rule: `gh pr view`/`diff`/`list`/`checks`, `gh issue view`/`list`, `gh run view`, `gh search …`
   and the like, `git status`/`log`/`diff`/`show`/`blame`/`grep`, and `brew`/`npm` lookups. Options that run code or
-  write files (`git log --output`, `git grep -O`) still ask, and everything else always asks. When there's an obvious next step, a reply ends with buttons such as **Send Truman a
+  write files (`git log --output`, `git grep -O`) still ask, and everything else always asks. **YOLO**, a switch
+  above the message box in each chat (⚡ in the chat list), stops the cards for that chat: commands, file edits and
+  browsing just run. It still asks before anything other people would see (pushing, posting, sending, publishing,
+  changing cloud resources, an account tool that sends or creates), before touching passwords and keys, and before
+  writing files that run by themselves later or steer RyanBot (`~/.zshrc`, git hooks, LaunchAgents, `AGENTS.md`).
+  Commands are checked against a list of programs known to stay on this Mac (builds, tests, git, file tools and the
+  like), so anything unusual asks: an unknown program, `sudo`, a program or key word only known when it runs (a
+  variable, `python -c` code). A script file RyanBot runs (`node x.js`, `./run.sh`) isn't looked inside, so YOLO
+  trusts it. A scheduled task follows the chat that set it up: if that chat is in YOLO, its runs are too, and what YOLO
+  would still ask about is refused. When there's an obvious next step, a reply ends with buttons such as **Send Truman a
   note** or **I'll handle it**; pressing one sends it as your next message. A scheduled run can't press Allow,
   so it never changes anything. Each step it took shows as a line under the reply.
   Changes to your own TODOs happen straight away and each shows with **Undo**. A Google Chat message, moving a

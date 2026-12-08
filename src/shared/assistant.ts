@@ -17,6 +17,8 @@ export interface AssistantConversation {
   updatedAt: number;
   /** The recurring task that writes into it, or null for one you started. */
   taskId: number | null;
+  /** YOLO: RyanBot runs everything without asking, except what other people would see. */
+  yolo: boolean;
 }
 
 /** Something RyanBot did while answering, shown as a line under its reply. */

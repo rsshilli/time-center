@@ -113,6 +113,46 @@ export class AssistantStore {
   }
 
   /**
+   * Switches YOLO on or off for a chat.
+   * @param id The conversation.
+   * @param yolo Whether RyanBot runs without asking (except for what others would see).
+   */
+  setYolo(id: number, yolo: boolean): void {
+    this.db.prepare("UPDATE assistant_conversations SET yolo = ? WHERE id = ?").run(yolo ? 1 : 0, id);
+  }
+
+  /**
+   * Whether a reply in this conversation runs in YOLO. A recurring task's conversation follows the chat that set
+   * the task up, so switching YOLO off there stops its runs too; a task with no such chat left stays careful.
+   * @param id The conversation the reply is in.
+   * @returns Whether YOLO is on.
+   */
+  yoloFor(id: number): boolean {
+    const row = this.db
+      .prepare(
+        `SELECT c.yolo AS own, c.task_id AS task_id, origin.yolo AS origin
+           FROM assistant_conversations c
+           LEFT JOIN assistant_tasks t ON t.id = c.task_id
+           LEFT JOIN assistant_conversations origin ON origin.id = t.origin_conversation_id
+          WHERE c.id = ?`,
+      )
+      .get(id) as { own: number; task_id: number | null; origin: number | null } | undefined;
+    if (!row) {
+      return false;
+    }
+    return row.task_id === null ? row.own === 1 : row.origin === 1;
+  }
+
+  /**
+   * Records which chat set up a recurring task, so its runs follow that chat's YOLO switch.
+   * @param taskId The task.
+   * @param conversationId The chat.
+   */
+  setTaskOrigin(taskId: number, conversationId: number): void {
+    this.db.prepare("UPDATE assistant_tasks SET origin_conversation_id = ? WHERE id = ?").run(conversationId, taskId);
+  }
+
+  /**
    * Deletes a conversation with its messages and approvals. A recurring task writing into it starts a new one.
    * @param id The conversation.
    */
@@ -120,6 +160,8 @@ export class AssistantStore {
     this.db.prepare("DELETE FROM assistant_messages WHERE conversation_id = ?").run(id);
     this.db.prepare("DELETE FROM assistant_approvals WHERE conversation_id = ?").run(id);
     this.db.prepare("UPDATE assistant_tasks SET conversation_id = NULL WHERE conversation_id = ?").run(id);
+    // Chat ids are reused after the newest is deleted, so a task must not follow a later chat's YOLO switch.
+    this.db.prepare("UPDATE assistant_tasks SET origin_conversation_id = NULL WHERE origin_conversation_id = ?").run(id);
     this.db.prepare("DELETE FROM assistant_conversations WHERE id = ?").run(id);
   }
 
@@ -384,6 +426,7 @@ function toConversation(row: Record<string, unknown>): AssistantConversation {
     createdAt: Date.parse(String(row.created_at)),
     updatedAt: Date.parse(String(row.updated_at)),
     taskId: row.task_id === null ? null : Number(row.task_id),
+    yolo: Number(row.yolo) === 1,
   };
 }
 

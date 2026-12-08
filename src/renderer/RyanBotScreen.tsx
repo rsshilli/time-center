@@ -132,6 +132,7 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
               <button type="button" className="ryanbot-chat" onClick={() => onOpen(conversation.id)} title={conversation.title}>
                 <span className="ryanbot-chat-title">
                   {conversation.taskId !== null && <span aria-label="Scheduled task">⏰ </span>}
+                  {conversation.yolo && <span aria-label="YOLO on">⚡ </span>}
                   {conversation.title}
                 </span>
                 <span className="ryanbot-chat-when">{shortWhen(conversation.updatedAt, Date.now())}</span>
@@ -203,6 +204,13 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
             {error}
           </p>
         )}
+        {/* A scheduled task's chat follows the chat that set it up, so its own switch would do nothing. */}
+        {thread !== null && !missing && thread.conversation.taskId === null && (
+          <YoloSwitch
+            on={thread.conversation.yolo}
+            onChange={(yolo) => attempt(() => window.timeCenter.setAssistantYolo(thread.conversation.id, yolo).then(loadLists))}
+          />
+        )}
         <Composer
           key={conversationId ?? "new"}
           busy={(thread?.busy ?? false) || starting}
@@ -214,6 +222,27 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
         />
       </section>
     </div>
+  );
+}
+
+/**
+ * The YOLO switch above the message box: on, RyanBot stops asking before each command or edit in this chat, and
+ * asks only before something other people would see or anything touching passwords and keys.
+ * @param props.on Whether YOLO is on.
+ * @param props.onChange Switches it.
+ */
+function YoloSwitch({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <label className={on ? "ryanbot-yolo on" : "ryanbot-yolo"}>
+      <input type="checkbox" role="switch" checked={on} onChange={(event) => onChange(event.target.checked)} />
+      <span className="ryanbot-yolo-track" aria-hidden="true" />
+      <span className="ryanbot-yolo-label">
+        <strong>YOLO</strong>{" "}
+        {on
+          ? "on: runs commands and edits without asking. Still asks before sending, posting or pushing, and before touching passwords."
+          : "off: asks before each command or edit."}
+      </span>
+    </label>
   );
 }
 

@@ -2470,6 +2470,74 @@ button.sprint-status.doing {
   padding: 7px 14px;
 }
 
+/* The YOLO switch above the message box; amber while on, so a YOLO chat never looks like a careful one. */
+.ryanbot-yolo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.ryanbot-yolo.on {
+  background: #fff4dc;
+  color: #6b4400;
+}
+
+.ryanbot-yolo input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ryanbot-yolo-track {
+  position: relative;
+  flex: 0 0 34px;
+  height: 20px;
+  border-radius: 999px;
+  background: #cfcfcb;
+  transition: background 0.15s;
+}
+
+.ryanbot-yolo-track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 0.15s;
+}
+
+.ryanbot-yolo.on .ryanbot-yolo-track {
+  background: var(--wait);
+}
+
+.ryanbot-yolo.on .ryanbot-yolo-track::after {
+  transform: translateX(14px);
+}
+
+.ryanbot-yolo input:focus-visible + .ryanbot-yolo-track {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ryanbot-yolo-label strong {
+  color: var(--text);
+}
+
+.ryanbot-yolo.on .ryanbot-yolo-label strong {
+  color: #6b4400;
+}
+
 .ryanbot-avatar {
   flex: 0 0 28px;
   height: 28px;

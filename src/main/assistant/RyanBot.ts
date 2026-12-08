@@ -203,6 +203,20 @@ export class RyanBot {
   }
 
   /**
+   * Switches YOLO on or off for a chat. It applies from the next tool call, even mid-reply, and to recurring tasks
+   * this chat set up.
+   * @param conversationId The conversation.
+   * @param yolo Whether RyanBot runs without asking, except for what others would see.
+   */
+  setYolo(conversationId: number, yolo: boolean): void {
+    if (!this.deps.store.getConversation(conversationId)) {
+      throw new Error("That chat is gone.");
+    }
+    this.deps.store.setYolo(conversationId, yolo);
+    this.deps.onChange(conversationId);
+  }
+
+  /**
    * Deletes a conversation, unless a reply is being written in it.
    * @param conversationId The conversation.
    */
@@ -509,6 +523,10 @@ export class RyanBot {
       return { text: await this.permission(turn, args), isError: false };
     }
     const outcome = await runTool(this.deps.tools, name, args);
+    // A task remembers the chat that set it up, so its runs follow that chat's YOLO switch.
+    if (outcome.step?.undo?.kind === "delete-task" && !turn.scheduled) {
+      this.deps.store.setTaskOrigin(outcome.step.undo.id, turn.conversationId);
+    }
     if (outcome.step) {
       if (toolUseId) {
         turn.steps.set(toolUseId, outcome.step);
@@ -539,6 +557,8 @@ export class RyanBot {
       scheduled: turn.scheduled,
       allowedInChat: this.allowedInChat.get(turn.conversationId) ?? new Set(),
       alwaysCommands: this.deps.alwaysCommands?.list() ?? [],
+      // Read on every call, so switching YOLO off mid-reply takes effect at the next step.
+      yolo: this.deps.store.yoloFor(turn.conversationId),
     });
     if (need.kind === "allow") {
       return permissionAnswer(true, input);

@@ -364,4 +364,10 @@ export const MIGRATIONS: readonly string[] = [
   -- history (tool calls included). NULL starts a new session, given a short transcript of the chat so far.
   ALTER TABLE assistant_conversations ADD COLUMN session_id TEXT;
   `,
+  `
+  -- YOLO: a chat that runs everything without Allow cards except what other people would see. A scheduled task
+  -- remembers the chat that set it up (origin), and runs in YOLO while that chat is.
+  ALTER TABLE assistant_conversations ADD COLUMN yolo INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE assistant_tasks ADD COLUMN origin_conversation_id INTEGER;
+  `,
 ];

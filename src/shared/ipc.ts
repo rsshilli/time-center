@@ -716,6 +716,7 @@ export const IPC = {
   getAssistantThread: "assistant:thread",
   sendAssistantMessage: "assistant:send",
   deleteAssistantConversation: "assistant:delete",
+  setAssistantYolo: "assistant:set-yolo",
   undoAssistantStep: "assistant:undo",
   approveAssistantCard: "assistant:approve",
   declineAssistantCard: "assistant:decline",
@@ -886,6 +887,8 @@ export interface TimeCenterApi {
   /** Opens an attached file in the Mac's app for it. */
   openAssistantAttachment(file: string): Promise<void>;
   deleteAssistantConversation(conversationId: number): Promise<void>;
+  /** Switches YOLO for a chat: RyanBot runs everything without asking except what other people would see. */
+  setAssistantYolo(conversationId: number, yolo: boolean): Promise<void>;
   /** Takes back a change RyanBot made to your TODOs or tasks. */
   undoAssistantStep(messageId: number, index: number): Promise<void>;
   /** Carries out an approval card, with the message as you edited it; for an Allow card, always also allows that tool

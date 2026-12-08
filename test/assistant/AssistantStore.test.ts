@@ -119,4 +119,55 @@ describe("AssistantStore", () => {
     expect(assistant.getTask(taskId)).toBeNull();
     expect(assistant.getConversation(linked)?.taskId).toBeNull();
   });
+
+  it("should start a chat careful and keep YOLO once it's switched on", () => {
+    const id = assistant.createConversation("Chat", NOW);
+    expect(assistant.getConversation(id)?.yolo).toBe(false);
+    expect(assistant.yoloFor(id)).toBe(false);
+
+    assistant.setYolo(id, true);
+    expect(assistant.getConversation(id)?.yolo).toBe(true);
+    expect(assistant.yoloFor(id)).toBe(true);
+  });
+
+  it("should run a task's conversation in YOLO only while the chat that set it up is", () => {
+    const origin = assistant.createConversation("Where I asked", NOW);
+    const taskId = assistant.addTask({ title: "Daily", prompt: "Sum up", schedule: DAILY }, NOW, NOW);
+    const runs = assistant.createConversation("Daily", NOW, taskId);
+    assistant.setTaskOrigin(taskId, origin);
+
+    expect(assistant.yoloFor(runs)).toBe(false);
+    assistant.setYolo(origin, true);
+    expect(assistant.yoloFor(runs)).toBe(true);
+    // Switching YOLO on in the task's own conversation doesn't count: only the chat that set it up decides.
+    assistant.setYolo(origin, false);
+    assistant.setYolo(runs, true);
+    expect(assistant.yoloFor(runs)).toBe(false);
+  });
+
+  it("should not hand a task to a new chat that reuses a deleted chat's id", () => {
+    const taskId = assistant.addTask({ title: "Daily", prompt: "Sum up", schedule: DAILY }, NOW, NOW);
+    const runs = assistant.createConversation("Daily", NOW, taskId);
+    const origin = assistant.createConversation("Where I asked", NOW);
+    assistant.setTaskOrigin(taskId, origin);
+
+    assistant.deleteConversation(origin);
+    const reused = assistant.createConversation("Something else", NOW);
+    assistant.setYolo(reused, true);
+
+    expect(reused).toBe(origin);
+    expect(assistant.yoloFor(runs)).toBe(false);
+  });
+
+  it("should keep a task careful once the chat that set it up is deleted", () => {
+    const origin = assistant.createConversation("Where I asked", NOW);
+    const taskId = assistant.addTask({ title: "Daily", prompt: "Sum up", schedule: DAILY }, NOW, NOW);
+    const runs = assistant.createConversation("Daily", NOW, taskId);
+    assistant.setTaskOrigin(taskId, origin);
+    assistant.setYolo(origin, true);
+
+    assistant.deleteConversation(origin);
+    expect(assistant.yoloFor(runs)).toBe(false);
+    expect(assistant.yoloFor(9999)).toBe(false);
+  });
 });

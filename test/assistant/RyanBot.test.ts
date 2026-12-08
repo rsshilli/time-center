@@ -433,6 +433,38 @@ describe("RyanBot", () => {
     await merge.done;
   });
 
+  it("should run a YOLO chat's commands without a card but still ask before a push", async () => {
+    const first = bot.send(null, "Hi");
+    await first.done;
+    const conversationId = first.conversationId;
+    expect(bot.thread(conversationId)!.conversation.yolo).toBe(false);
+    bot.setYolo(conversationId, true);
+    expect(bot.thread(conversationId)!.conversation.yolo).toBe(true);
+
+    scripts.push(useTool("Bash", { command: "npm install && npm test" }, "Tests pass.", "t1"));
+    await bot.send(conversationId, "Run the tests").done;
+    expect(assistant.listApprovals(conversationId)).toEqual([]);
+
+    scripts.push(useTool("Bash", { command: "git push origin main" }, "Pushed.", "t2"));
+    const push = bot.send(conversationId, "Push it");
+    const card = await cardIn(conversationId);
+    expect(card.text).toBe("git push origin main");
+    bot.decline(card.id);
+    await push.done;
+  });
+
+  it("should give a task the chat that set it up, so its runs follow that chat's YOLO", async () => {
+    scripts.push(useTool("schedule_task", { title: "Tidy", prompt: "Tidy the folder", kind: "daily", time: "17:00" }, "Scheduled."));
+    const sent = bot.send(null, "Every day at 5, tidy the folder");
+    await sent.done;
+    const task = assistant.listTasks()[0];
+    const runs = assistant.createConversation("Tidy", NOW, task.id);
+
+    expect(assistant.yoloFor(runs)).toBe(false);
+    bot.setYolo(sent.conversationId, true);
+    expect(assistant.yoloFor(runs)).toBe(true);
+  });
+
   it("should let reads and writes in its own folder through without a card", async () => {
     scripts.push(useTool("mcp__claude_ai_Gmail__search_threads", { query: "invoice" }, "Found it.", "t1"));
     const sent = bot.send(null, "Find the invoice email");
