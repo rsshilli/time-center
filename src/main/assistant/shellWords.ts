@@ -10,6 +10,12 @@ export interface ShellWord {
   glob: boolean;
   /** It has an unquoted `{a,b}` or `{1..3}`, which the shell turns into several words. */
   brace: boolean;
+  /** Its one `{a,b}` list has no quoted or escaped character in it, so splitting the text on commas matches bash. */
+  plainBrace: boolean;
+  /** It starts with a written-out, unquoted `NAME=`, so bash treats it as setting a variable rather than as a word. */
+  assignment: boolean;
+  /** It is one of the words a `{a,b}` list became, so it can't be a keyword or an assignment to bash. */
+  fromList?: boolean;
 }
 
 /** A here-document waiting for the end of its line: its body lines are data, not commands. */
@@ -47,6 +53,9 @@ function scan(source: string, segments: ShellWord[][]): void {
   let text = "";
   // The word's characters with every quoted or escaped one replaced by NUL, to find unquoted globs and braces.
   let bare = "";
+  // The plain characters at the start of the word, up to the first quoted, escaped or expanded piece.
+  let literal = "";
+  let mixed = false;
   let dynamic = false;
   let started = false;
   let redirect = false;
@@ -54,19 +63,31 @@ function scan(source: string, segments: ShellWord[][]): void {
   /** Finishes the word being built, if any. */
   const endWord = (): void => {
     if (started) {
-      // A `[` with no `]` after it (the `[` and `[[` commands) matches nothing, so bash leaves it as it is.
-      words.push({ text, dynamic, redirect, glob: /[*?]|\[[^\]]*\]/.test(bare), brace: /\{[^}]*(,|\.\.)[^}]*\}/.test(bare) });
+      words.push({
+        text,
+        dynamic,
+        redirect,
+        // A `[` with no `]` after it (the `[` and `[[` commands) matches nothing, so bash leaves it as it is.
+        glob: /[*?]|\[[^\]]*\]/.test(bare),
+        brace: /\{[^}]*(,|\.\.)[^}]*\}/.test(bare),
+        plainBrace: bare.length === text.length && /^[^{}]*\{[^{}\0]*,[^{}\0]*\}[^{}]*$/.test(bare),
+        // `${x}a=b` or `"a"=b` is a word bash expands and may run, not an assignment.
+        assignment: /^[A-Za-z_][A-Za-z0-9_]*=/.test(literal),
+      });
       redirect = false;
     }
     text = "";
     bare = "";
+    literal = "";
+    mixed = false;
     dynamic = false;
     started = false;
   };
-  /** Adds quoted or escaped text to the word. */
+  /** Adds quoted, escaped or expanded text to the word. */
   const addQuoted = (piece: string): void => {
     text += piece;
     bare += "\0".repeat(piece.length);
+    mixed = true;
   };
   /** Finishes the simple command being built. */
   const endCommand = (): void => {
@@ -113,6 +134,7 @@ function scan(source: string, segments: ShellWord[][]): void {
       const end = matchingParen(source, index + 1);
       scan(source.slice(index + 2, end), segments);
       dynamic = true;
+      mixed = true;
       started = true;
       index = end + 1;
     } else if (char === "<" && source.startsWith("<<", index) && source[index + 2] !== "<") {
@@ -145,6 +167,9 @@ function scan(source: string, segments: ShellWord[][]): void {
     } else {
       text += char;
       bare += char;
+      if (!mixed) {
+        literal += char;
+      }
       started = true;
       index += 1;
     }

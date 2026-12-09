@@ -453,7 +453,9 @@ export function touchesSecret(command: string): boolean {
     return true;
   }
   const folders: string[] = [];
-  for (const words of shellSegments(command)) {
+  for (const segment of shellSegments(command)) {
+    // `~/{.ssh,.zshrc}` names `~/.ssh` once the shell expands it; a list that can't be expanded asks anyway.
+    const words = expandBraces(segment) ?? segment;
     const start = programIndex(words);
     if (typeof start === "number" && !words[start].dynamic) {
       if (baseName(words[start].text) === "security") {
@@ -595,16 +597,23 @@ function linkedToolResult(command: string): boolean {
  * @param words The simple command.
  * @returns Whether it runs without asking.
  */
-function segmentRuns(words: readonly ShellWord[]): boolean {
-  if (words.some((word) => word.brace || (word.redirect && word.dynamic))) {
+function segmentRuns(segment: readonly ShellWord[]): boolean {
+  if (segment.some((word) => word.redirect && word.dynamic)) {
+    return false;
+  }
+  // `ls -d /Library/{JAMF,Kandji}` is checked as the words the shell makes of it, so a rule sees each one.
+  const words = expandBraces(segment);
+  if (words === null) {
     return false;
   }
   let index = 0;
   const assigned: string[] = [];
   while (index < words.length) {
     const word = words[index];
-    const keyword = !word.dynamic && SHELL_KEYWORDS.has(word.text);
-    const assignment = !word.dynamic && /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(word.text);
+    const keyword = !word.dynamic && !word.fromList && SHELL_KEYWORDS.has(word.text);
+    // `a=$(ls …)` sets a shell variable from a command, which is checked on its own. The shell reader marks it only
+    // when `NAME=` is written out: `${x}a=b ls` is a word bash expands and runs, not an assignment.
+    const assignment = word.assignment && !word.fromList ? /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(word.text) : null;
     if (assignment) {
       assigned.push(assignment[1]);
     }
@@ -639,6 +648,58 @@ function segmentRuns(words: readonly ShellWord[]): boolean {
   }
   const rule = YOLO_PROGRAMS[baseName(program.text)];
   return rule !== undefined && rule(args);
+}
+
+/**
+ * Whether a shell built-in like `exit 0` or a read-only command can run: only written-out words, nothing worked out at run time.
+ * @param args The words after the program.
+ * @returns True when no word is dynamic.
+ */
+function staticArgsRun(args: readonly ShellWord[]): boolean {
+  return args.every((word) => !word.dynamic);
+}
+
+/**
+ * Whether a `profiles` command only reports: `status` or `list`, with nothing but `-type <kind>` and `-user <name>`.
+ * @param args The words after `profiles`.
+ * @returns True for a report.
+ */
+function profilesRuns(args: readonly ShellWord[]): boolean {
+  if (!["status", "list"].includes(args[0]?.text ?? "") || !staticArgsRun(args)) {
+    return false;
+  }
+  // Redirects are already gone, but `2>&1` leaves its `2` behind; a lone digit can't change what `profiles` does.
+  const options = args.filter((word) => !/^\d$/.test(word.text));
+  for (let index = 1; index < options.length; index += 2) {
+    if (!["-type", "-user"].includes(options[index].text) || options[index + 1] === undefined || options[index + 1].text.startsWith("-")) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Turns each word with one plain `{a,b,c}` list into the words the shell makes of it (`x{a,b}y` → `xay`, `xby`).
+ * Ranges (`{1..3}`), nested or several lists, and lists inside a variable aren't worked out, so they still ask.
+ * @param words A simple command's words.
+ * @returns The words with their lists expanded, or null when one can't be.
+ */
+function expandBraces(words: readonly ShellWord[]): ShellWord[] | null {
+  const expanded: ShellWord[] = [];
+  for (const word of words) {
+    if (!word.brace) {
+      expanded.push(word);
+      continue;
+    }
+    const list = /^([^{}]*)\{([^{}]*,[^{}]*)\}([^{}]*)$/.exec(word.text);
+    if (!list || word.dynamic || !word.plainBrace) {
+      return null;
+    }
+    for (const choice of list[2].split(",")) {
+      expanded.push({ ...word, text: `${list[1]}${choice}${list[3]}`, brace: false, plainBrace: false, assignment: false, fromList: true });
+    }
+  }
+  return expanded;
 }
 
 /**
@@ -848,6 +909,11 @@ const YOLO_PROGRAMS: Readonly<Record<string, ArgsRule>> = {
   // Plain `scutil` reads commands (including `set`) from standard input.
   scutil: (args) => ["--get", "--dns", "--proxy", "--nwi", "-r"].includes(args[0]?.text ?? "") && args.every((arg) => !arg.dynamic),
   csrutil: (args) => args.length === 1 && args[0].text === "status",
+  exit: staticArgsRun,
+  return: staticArgsRun,
+  break: staticArgsRun,
+  continue: staticArgsRun,
+  profiles: profilesRuns,
   pkgutil: (args) => args.every((arg) => !arg.dynamic) && /^--(pkgs|files|pkg-info|file-info|check-signature|payload-files|pkgs-plist|pkg-info-plist|export-plist)$/.test(args[0]?.text ?? ""),
   networksetup: (args) => /^-(get|list|print|version|help)/.test(args[0]?.text ?? ""),
   tmutil: (args) => subcommandIn(args, ["listbackups", "status", "destinationinfo", "latestbackup", "listlocalsnapshots", "machinedirectory", "version"]),
@@ -1469,7 +1535,9 @@ function spctlRuns(args: readonly ShellWord[]): boolean {
  */
 export function writesPersistent(command: string): boolean {
   const folders: string[] = [];
-  for (const words of shellSegments(command)) {
+  for (const segment of shellSegments(command)) {
+    // `~/{.ssh,.zshrc}` names `~/.ssh` once the shell expands it; a list that can't be expanded asks anyway.
+    const words = expandBraces(segment) ?? segment;
     const start = programIndex(words);
     const program = typeof start === "number" && !words[start].dynamic ? baseName(words[start].text) : "";
     const gitSub = program === "git" && typeof start === "number" ? (words.slice(start + 1).find((word) => !word.text.startsWith("-"))?.text ?? "") : "";
@@ -1983,9 +2051,20 @@ export function describePermission(toolName: string, input: Record<string, unkno
     return { title: `Edit ${shortPath(String(input.notebook_path ?? ""))}`, text: clip(String(input.new_source ?? ""), 3_000) };
   }
   if (FILE_READ_TOOLS.has(toolName)) {
-    return { title: `Read ${shortPath(String(input.file_path ?? input.notebook_path ?? input.path ?? input.pattern ?? ""))}`, text: clip(JSON.stringify(input, null, 2), 3_000) };
+    return { title: `Read ${shortPath(String(input.file_path ?? input.notebook_path ?? input.path ?? input.pattern ?? ""))}`, text: inputJson(input) };
   }
-  return { title: `Use ${toolTitle(toolName)}`, text: clip(JSON.stringify(input, null, 2), 3_000) };
+  return { title: `Use ${toolTitle(toolName)}`, text: inputJson(input) };
+}
+
+/**
+ * A tool's input as JSON the card can lay out as fields. Long values are shortened inside it rather than the JSON
+ * being cut off, so it still parses; only a huge input falls back to plain cut-off text.
+ * @param input The tool's input.
+ * @returns Indented JSON.
+ */
+function inputJson(input: Record<string, unknown>): string {
+  const json = JSON.stringify(input, (_key, value: unknown) => (typeof value === "string" ? clip(value, 2_000) : value), 2);
+  return json.length > 12_000 ? clip(json, 12_000) : json;
 }
 
 /**

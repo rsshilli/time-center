@@ -2907,6 +2907,76 @@ button.sprint-status.doing {
   color: var(--muted);
 }
 
+.ryanbot-card-details {
+  margin: 0 0 6px;
+}
+
+.ryanbot-fields {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 7px 18px;
+  align-items: baseline;
+  max-height: 320px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.ryanbot-fields .ryanbot-fields {
+  max-height: none;
+  overflow: visible;
+  padding: 0 0 0 10px;
+  border-left: 2px solid var(--line);
+  border-radius: 0;
+  background: none;
+}
+
+/* Each row's label and value sit in the list's two shared columns, so every value starts at the same place. */
+.ryanbot-field {
+  display: contents;
+}
+
+.ryanbot-field dt {
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.ryanbot-field dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
+.ryanbot-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ryanbot-chip {
+  padding: 1px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel, #fff);
+  font-size: 13px;
+}
+
+.ryanbot-card-raw {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.ryanbot-card.permission.done .ryanbot-fields,
+.ryanbot-card.permission.declined .ryanbot-fields,
+.ryanbot-card.permission.failed .ryanbot-fields {
+  color: var(--muted);
+}
+
 .ryanbot-card-actions {
   display: flex;
   flex-wrap: wrap;

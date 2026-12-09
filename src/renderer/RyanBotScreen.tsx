@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ClipboardEvent,
@@ -20,7 +21,8 @@ import {
   MAX_ASSISTANT_MESSAGE_CHARS,
   REACTIONS,
 } from "../shared/assistant";
-import { parseAssistantText, shortWhen, upcomingWhen, type Inline } from "./assistantText";
+import { parseAssistantText, parseInline, shortWhen, upcomingWhen, type Inline } from "./assistantText";
+import { type CardField, type CardValue, cardFields } from "./cardDetails";
 import { ATTACH_ACCEPT, MAX_ATTACHMENTS, type NewAttachment } from "../shared/attachments";
 import { composeChatMessage } from "../shared/chatMessage";
 import { DraftChips, type DraftFile, SentAttachments, forget, readDraftFiles } from "./attachmentUi";
@@ -672,7 +674,7 @@ function PermissionCard({ approval, onError }: { approval: AssistantApproval; on
         {waiting ? "Allow? " : ""}
         {approval.title}
       </div>
-      {approval.text !== null && approval.text !== "" && <pre className="ryanbot-card-code">{approval.text}</pre>}
+      {approval.text !== null && approval.text !== "" && <PermissionDetails text={approval.text} />}
       {waiting && (
         <div className="ryanbot-card-actions">
           <button type="button" onClick={() => answer(true)}>
@@ -702,6 +704,77 @@ function PermissionCard({ approval, onError }: { approval: AssistantApproval; on
       {approval.state === "declined" && <div className="muted">Not allowed. Nothing was done.</div>}
       {approval.state === "failed" && <div className="muted">{approval.result}</div>}
     </div>
+  );
+}
+
+/**
+ * What an Allow card asks to do. A tool's settings read as a form (Title, When, Guests…), with the exact text it
+ * gets one click away; a command, file or diff stays as code.
+ * @param props.text The card's text.
+ */
+function PermissionDetails({ text }: { text: string }) {
+  const [raw, setRaw] = useState(false);
+  const fields = useMemo(() => cardFields(text), [text]);
+  if (fields === null) {
+    return <pre className="ryanbot-card-code">{text}</pre>;
+  }
+  return (
+    <div className="ryanbot-card-details">
+      {raw ? <pre className="ryanbot-card-code">{text}</pre> : <FieldList fields={fields} />}
+      <button type="button" className="link ryanbot-card-raw" onClick={() => setRaw(!raw)} aria-pressed={raw}>
+        {raw ? "Hide details" : "Show details"}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Labelled rows, label on the left and its value on the right.
+ * @param props.fields The rows.
+ */
+function FieldList({ fields }: { fields: CardField[] }) {
+  return (
+    <dl className="ryanbot-fields">
+      {fields.map((field, index) => (
+        <div className="ryanbot-field" key={`${field.label}-${index}`}>
+          <dt>{field.label}</dt>
+          <dd>
+            <FieldValue value={field.value} />
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/**
+ * One value: words with working links, a row of names, or a group of rows inside it.
+ * @param props.value The value.
+ */
+function FieldValue({ value }: { value: CardValue }) {
+  if (value.kind === "chips") {
+    return (
+      <span className="ryanbot-chips">
+        {value.items.map((item, index) => (
+          <span className="ryanbot-chip" key={`${item}-${index}`}>
+            {item}
+          </span>
+        ))}
+      </span>
+    );
+  }
+  if (value.kind === "fields") {
+    return <FieldList fields={value.fields} />;
+  }
+  return (
+    <>
+      {value.text.split("\n").map((line, index) => (
+        <span key={index}>
+          {index > 0 && <br />}
+          {inline(parseInline(line))}
+        </span>
+      ))}
+    </>
   );
 }
 
