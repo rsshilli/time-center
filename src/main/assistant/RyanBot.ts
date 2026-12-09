@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import {
   type AssistantApproval,
   type AssistantConversation,
+  type AssistantPart,
+  type AssistantStep,
   type AssistantThread,
   type AssistantTurn,
   CONVERSATIONS_SHOWN,
@@ -906,7 +908,7 @@ export function systemPrompt(now: number, name: string, dir: string, todayNotes:
     "Never guess at his data: if a tool can tell you, call it. Call several tools at once when they don't depend on each other.",
     "",
     "## Asking first",
-    "Reading and looking happen freely. Anything that changes something (a command that writes, installs or deletes; editing a file outside your folder; sending, creating or deleting in his accounts; clicking or typing in the browser) shows Ryan an Allow card in the chat when you call the tool. Just call the tool: the card is the question, so don't ask \"shall I?\" in words first. If he says no, don't try another way; ask what he'd like.",
+    "Reading and looking happen freely. Anything that changes something (a command that writes, installs or deletes; editing a file outside your folder; sending, creating or deleting in his accounts; clicking or typing in the browser) shows Ryan an Allow card in the chat when you call the tool. Just call the tool: the card is the question, so don't ask \"shall I?\" in words first. If he says no, don't try another way; ask what he'd like. Prefer plain commands to osascript, which always asks since it can drive any app: to put something in the Trash, `mv` it into ~/.Trash/.",
     "Changes to his TODO list and scheduled tasks through Time Center's tools happen at once; he can undo each from the chat. A Google Chat message, a Jira move or a Jira draft through Time Center's tools becomes an approval card: say it's waiting for his OK, never that it was sent or done.",
     "Prefer moving things to the Trash over deleting them for good.",
     "Asked to do something regularly or at a later time (\"every weekday at 5\", \"Friday morning, list my open tickets\"), use schedule_task. Asked to be reminded about a TODO, use remind_todo.",
@@ -1104,6 +1106,7 @@ export function toTurns(rows: readonly StoredMessage[], approvals: readonly Stor
         nextSteps: [],
         nudge: row.nudge ?? null,
         reaction: row.reaction ?? null,
+        parts: [],
       });
       afterNote = false;
       continue;
@@ -1123,6 +1126,7 @@ export function toTurns(rows: readonly StoredMessage[], approvals: readonly Stor
         nextSteps: [],
         nudge: null,
         reaction: null,
+        parts: [],
       };
       turns.push(turn);
       afterNote = false;
@@ -1133,11 +1137,15 @@ export function toTurns(rows: readonly StoredMessage[], approvals: readonly Stor
     if (row.role === "assistant") {
       const text = textOf(row.content);
       turn.text = [turn.text, text].filter((part) => part !== "").join("\n\n");
-      turn.approvals.push(...approvals.filter((approval) => approval.messageId === row.id).map(publicApproval));
+      addPart(turn.parts, { kind: "text", text });
+      for (const approval of approvals.filter((approval) => approval.messageId === row.id).map(publicApproval)) {
+        turn.approvals.push(approval);
+        turn.parts.push({ kind: "approval", approval });
+      }
     }
-    turn.steps.push(
-      ...row.steps.map((step, index) => ({ label: step.label, undoable: step.undo !== null, undone: step.undone, messageId: row.id, index })),
-    );
+    const steps: AssistantStep[] = row.steps.map((step, index) => ({ label: step.label, undoable: step.undo !== null, undone: step.undone, messageId: row.id, index }));
+    turn.steps.push(...steps);
+    addPart(turn.parts, { kind: "steps", steps });
     if (row.error !== null) {
       turn.error = row.error;
     }
@@ -1153,9 +1161,64 @@ export function toTurns(rows: readonly StoredMessage[], approvals: readonly Stor
       } else {
         turn.text = turn.text.replace(TRAILING_NO_REPLY, "").trimEnd();
       }
+      tidyLastText(turn.parts, silent.has(turn));
     }
   }
   return turns.filter((turn) => !silent.has(turn) || turn.steps.length > 0 || turn.approvals.length > 0 || turn.error !== null);
+}
+
+/**
+ * Adds text or steps to the end of a reply's parts, joining them onto a part of the same kind just before; empty
+ * text and empty step runs add nothing.
+ * @param parts The reply's parts so far.
+ * @param part The text or steps to add.
+ */
+function addPart(parts: AssistantPart[], part: Extract<AssistantPart, { kind: "text" | "steps" }>): void {
+  const last = parts[parts.length - 1];
+  if (part.kind === "text") {
+    if (part.text === "") {
+      return;
+    }
+    if (last?.kind === "text") {
+      last.text = `${last.text}\n\n${part.text}`;
+      return;
+    }
+  } else {
+    if (part.steps.length === 0) {
+      return;
+    }
+    if (last?.kind === "steps") {
+      last.steps.push(...part.steps);
+      return;
+    }
+  }
+  parts.push(part.kind === "text" ? { ...part } : { kind: "steps", steps: [...part.steps] });
+}
+
+/**
+ * Takes the next-steps block and any closing NO_REPLY off the last text part, as is done for the whole text, and
+ * drops it when nothing is left (or when the reply chose to say nothing).
+ * @param parts The reply's parts.
+ * @param silent Whether the reply was only NO_REPLY.
+ */
+function tidyLastText(parts: AssistantPart[], silent: boolean): void {
+  // The block can sit in an earlier part when a tool call followed it; the whole-text split strips the last one anywhere.
+  const blockAt = parts.findLastIndex((part) => part.kind === "text" && part.text.includes(NEXT_STEPS_OPEN));
+  const block = parts[blockAt];
+  if (block?.kind === "text") {
+    block.text = splitNextSteps(block.text).text;
+  }
+  const at = parts.findLastIndex((part) => part.kind === "text");
+  const last = parts[at];
+  if (last?.kind === "text") {
+    last.text = silent ? "" : last.text.replace(TRAILING_NO_REPLY, "").trimEnd();
+  }
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const part = parts[index];
+    if (part.kind === "text" && part.text.trim() === "") {
+      parts.splice(index, 1);
+    }
+  }
 }
 
 /**

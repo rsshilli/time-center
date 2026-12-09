@@ -1,7 +1,8 @@
-/** A run of inline text: plain, bold or code. */
+/** A run of inline text: plain, bold, code, or a web link (with its address in `url`). */
 export interface Inline {
-  kind: "plain" | "bold" | "code";
+  kind: "plain" | "bold" | "code" | "link";
   text: string;
+  url?: string;
 }
 
 /** A block of a reply: a paragraph, or a list. */
@@ -44,19 +45,29 @@ export function parseAssistantText(text: string): TextBlock[] {
 }
 
 /**
- * Splits a line into plain, **bold** and `code` runs.
+ * Splits a line into plain, **bold**, `code` and link runs. Links are `[words](https://…)` or a bare web address;
+ * only http and https count, so a `javascript:` or `file:` link stays plain text.
  * @param line The line.
  * @returns Its runs.
  */
 export function parseInline(line: string): Inline[] {
   const runs: Inline[] = [];
-  const pattern = /\*\*(.+?)\*\*|`([^`]+)`/g;
+  // An address may hold one pair of brackets (Wikipedia's "…_(film)"); a bare one stops before closing punctuation.
+  const pattern = /\*\*(.+?)\*\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)\)|(https?:\/\/[^\s<>()]*(?:\([^\s<>()]*\)[^\s<>()]*)*[^\s<>().,;:!?'"])/g;
   let at = 0;
   for (let match = pattern.exec(line); match !== null; match = pattern.exec(line)) {
     if (match.index > at) {
       runs.push({ kind: "plain", text: line.slice(at, match.index) });
     }
-    runs.push(match[1] !== undefined ? { kind: "bold", text: match[1] } : { kind: "code", text: match[2] });
+    if (match[1] !== undefined) {
+      runs.push({ kind: "bold", text: match[1] });
+    } else if (match[2] !== undefined) {
+      runs.push({ kind: "code", text: match[2] });
+    } else if (match[3] !== undefined) {
+      runs.push({ kind: "link", text: match[3], url: match[4] });
+    } else {
+      runs.push({ kind: "link", text: match[5], url: match[5] });
+    }
     at = match.index + match[0].length;
   }
   if (at < line.length) {

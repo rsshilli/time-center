@@ -12,6 +12,7 @@ import {
 import {
   type AssistantApproval,
   type AssistantConversation,
+  type AssistantStep,
   type AssistantTask,
   type AssistantThread,
   type AssistantTurn,
@@ -335,7 +336,7 @@ function Conversation({ thread, onError, onPick }: { thread: AssistantThread; on
   const offered = !thread.busy && last?.role === "assistant" ? last.nextSteps : [];
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
-  }, [thread.turns.length, last?.text, last?.steps.length, thread.busy]);
+  }, [thread.turns.length, last?.text, last?.steps.length, last?.parts.length, last?.approvals.length, thread.busy]);
   return (
     <div className="ryanbot-thread">
       {thread.turns.map((turn, at) => (
@@ -418,34 +419,16 @@ function Turn({
         🐰
       </div>
       <div className="ryanbot-body">
-        {turn.steps.length > 0 && (
-          <ul className="ryanbot-steps">
-            {turn.steps.map((step) => (
-              <li key={`${step.messageId}-${step.index}`} className={step.undone ? "undone" : ""}>
-                <span>
-                  {step.undone ? "↶" : "✓"} {step.label}
-                </span>
-                {step.undoable && !step.undone && (
-                  <button
-                    type="button"
-                    className="link"
-                    onClick={() => {
-                      onError(null);
-                      window.timeCenter.undoAssistantStep(step.messageId, step.index).catch((caught: unknown) => onError(readableError(caught)));
-                    }}
-                  >
-                    Undo
-                  </button>
-                )}
-                {step.undone && <span className="muted"> Undone</span>}
-              </li>
-            ))}
-          </ul>
+        {/* In the order they happened, so each card sits after the words that asked for it and before what it let run. */}
+        {turn.parts.map((part, at) =>
+          part.kind === "text" ? (
+            <ReplyText key={`text-${at}`} text={part.text} />
+          ) : part.kind === "approval" ? (
+            <ApprovalCard key={`card-${part.approval.id}`} approval={part.approval} onError={onError} />
+          ) : (
+            <StepList key={`steps-${at}`} steps={part.steps} onError={onError} />
+          ),
         )}
-        {turn.text && <ReplyText text={turn.text} />}
-        {turn.approvals.map((approval) => (
-          <ApprovalCard key={approval.id} approval={approval} onError={onError} />
-        ))}
         {working && <Thinking />}
         {turn.error && (
           <p className="error ryanbot-turn-error" role="alert">
@@ -455,6 +438,38 @@ function Turn({
         {turn.text && !working && <ReactionBar conversationId={conversationId} turn={turn} onError={onError} />}
       </div>
     </div>
+  );
+}
+
+/**
+ * A run of steps RyanBot took, each with Undo when it changed your TODOs.
+ * @param props.steps The steps.
+ * @param props.onError Shows a problem.
+ */
+function StepList({ steps, onError }: { steps: AssistantStep[]; onError: (message: string | null) => void }) {
+  return (
+    <ul className="ryanbot-steps">
+      {steps.map((step) => (
+        <li key={`${step.messageId}-${step.index}`} className={step.undone ? "undone" : ""}>
+          <span>
+            {step.undone ? "↶" : "✓"} {step.label}
+          </span>
+          {step.undoable && !step.undone && (
+            <button
+              type="button"
+              className="link"
+              onClick={() => {
+                onError(null);
+                window.timeCenter.undoAssistantStep(step.messageId, step.index).catch((caught: unknown) => onError(readableError(caught)));
+              }}
+            >
+              Undo
+            </button>
+          )}
+          {step.undone && <span className="muted"> Undone</span>}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -564,7 +579,23 @@ function ReplyText({ text }: { text: string }) {
  * @returns The elements.
  */
 function inline(runs: Inline[]): ReactNode[] {
-  return runs.map((run, at) => (run.kind === "bold" ? <strong key={at}>{run.text}</strong> : run.kind === "code" ? <code key={at}>{run.text}</code> : <span key={at}>{run.text}</span>));
+  return runs.map((run, at) => {
+    if (run.kind === "bold") {
+      return <strong key={at}>{run.text}</strong>;
+    }
+    if (run.kind === "code") {
+      return <code key={at}>{run.text}</code>;
+    }
+    if (run.kind === "link") {
+      // Opens in your browser: the window hands every new-window link to the Mac.
+      return (
+        <a key={at} href={run.url} target="_blank" rel="noreferrer" title={run.url}>
+          {run.text}
+        </a>
+      );
+    }
+    return <span key={at}>{run.text}</span>;
+  });
 }
 
 /**
@@ -573,10 +604,50 @@ function inline(runs: Inline[]): ReactNode[] {
  * @param props.onError Shows a problem.
  */
 function ApprovalCard({ approval, onError }: { approval: AssistantApproval; onError: (message: string | null) => void }) {
-  if (approval.kind === "permission") {
-    return <PermissionCard approval={approval} onError={onError} />;
+  const [open, setOpen] = useState(false);
+  const bodyId = `ryanbot-card-${approval.id}`;
+  const card = approval.kind === "permission" ? <PermissionCard approval={approval} onError={onError} /> : <ActionCard approval={approval} onError={onError} />;
+  // Once answered (allowed, done or declined), a card folds to one line you can click to see it again. A failure stays open.
+  if (approval.state !== "done" && approval.state !== "declined") {
+    return card;
   }
-  return <ActionCard approval={approval} onError={onError} />;
+  return (
+    <div className="ryanbot-card-answered">
+      <CardToggle approval={approval} open={open} controls={bodyId} onToggle={() => setOpen(!open)} />
+      {open && <div id={bodyId}>{card}</div>}
+    </div>
+  );
+}
+
+/**
+ * The one-line header of an answered card: whether it went ahead (or what it made, with its link) and what it was.
+ * Clicking it shows or hides the whole card; it stays the same button either way, so keyboard focus stays on it.
+ * @param props.approval The card.
+ * @param props.open Whether the whole card is showing.
+ * @param props.controls The id of the whole card's wrapper.
+ * @param props.onToggle Shows or hides the whole card.
+ */
+function CardToggle({ approval, open, controls, onToggle }: { approval: AssistantApproval; open: boolean; controls: string; onToggle: () => void }) {
+  const done = approval.state === "done";
+  const outcome = approval.kind === "permission" ? (done ? "Allowed" : "Not allowed") : done ? (approval.result ?? "Done") : "Declined";
+  return (
+    <div className={`ryanbot-card-folded ${approval.state}`}>
+      <button type="button" className="ryanbot-card-folded-toggle" onClick={onToggle} aria-expanded={open} aria-controls={controls} title={open ? "Fold the card" : "Show the whole card"}>
+        <span className="ryanbot-card-folded-outcome">
+          {done ? "✓" : "✕"} {outcome}
+        </span>
+        <span className="ryanbot-card-folded-title">{approval.title}</span>
+        <span className="ryanbot-card-folded-chevron" aria-hidden="true">
+          {open ? "▾" : "▸"}
+        </span>
+      </button>
+      {done && approval.url && (
+        <a href={approval.url} target="_blank" rel="noreferrer" className="ryanbot-card-folded-link">
+          Open
+        </a>
+      )}
+    </div>
+  );
 }
 
 /**

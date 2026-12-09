@@ -906,6 +906,48 @@ describe("toTurns", () => {
     );
     expect(turns[1]).toMatchObject({ text: "It's `sync`.", nextSteps: ["Send Truman a note about using sync", "I'll handle telling Truman"] });
     expect(turns[0].nextSteps).toEqual([]);
+    expect(turns[1].parts).toEqual([{ kind: "text", text: "It's `sync`." }]);
+  });
+
+  it("should put each card between the words before it and the words it let RyanBot go on to write", () => {
+    const step = { label: "Ran a command", undo: null, undone: false };
+    const turns = toTurns(
+      [
+        { id: 1, conversationId: 1, role: "user", content: [{ type: "text", text: "Find Snagit" }], at: NOW, steps: [], error: null, scheduled: false },
+        { id: 2, conversationId: 1, role: "assistant", content: [{ type: "text", text: "Looking." }, { type: "tool_use", id: "t1", name: "Bash", input: {} }], at: NOW, steps: [], error: null, scheduled: false },
+        { id: 3, conversationId: 1, role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }], at: NOW, steps: [step], error: null, scheduled: false },
+        { id: 4, conversationId: 1, role: "assistant", content: [{ type: "text", text: "Found it." }, { type: "tool_use", id: "t2", name: "Bash", input: {} }], at: NOW, steps: [], error: null, scheduled: false },
+        { id: 5, conversationId: 1, role: "assistant", content: [{ type: "text", text: "Moved it.\n\n<next_steps>\n- Open the installer\n</next_steps>" }], at: NOW, steps: [], error: null, scheduled: false },
+      ],
+      [
+        { id: 8, conversationId: 1, messageId: 2, kind: "permission", title: "Run a command", text: "ls", payload: {}, state: "done", result: null, url: null, reported: true },
+        { id: 9, conversationId: 1, messageId: 4, kind: "permission", title: "Run a command", text: "mv", payload: {}, state: "done", result: null, url: null, reported: true },
+      ],
+    );
+    const reply = turns[1];
+    expect(reply.parts.map((part) => (part.kind === "text" ? part.text : part.kind === "approval" ? `card ${part.approval.id}` : `${part.steps.length} step`))).toEqual([
+      "Looking.",
+      "card 8",
+      "1 step",
+      "Found it.",
+      "card 9",
+      "Moved it.",
+    ]);
+    expect(reply.text).toBe("Looking.\n\nFound it.\n\nMoved it.");
+    expect(reply.nextSteps).toEqual(["Open the installer"]);
+  });
+
+  it("should hide a next-steps block in the parts too when a tool call came after it", () => {
+    const turns = toTurns(
+      [
+        { id: 1, conversationId: 1, role: "user", content: [{ type: "text", text: "Hi" }], at: NOW, steps: [], error: null, scheduled: false },
+        { id: 2, conversationId: 1, role: "assistant", content: [{ type: "text", text: "A.\n\n<next_steps>\n- X\n</next_steps>" }, { type: "tool_use", id: "t1", name: "Bash", input: {} }], at: NOW, steps: [], error: null, scheduled: false },
+        { id: 3, conversationId: 1, role: "assistant", content: [{ type: "text", text: "B." }], at: NOW, steps: [], error: null, scheduled: false },
+      ],
+      [{ id: 8, conversationId: 1, messageId: 2, kind: "permission", title: "Run a command", text: "ls", payload: {}, state: "done", result: null, url: null, reported: true }],
+    );
+    expect(turns[1].parts.map((part) => (part.kind === "text" ? part.text : part.kind))).toEqual(["A.", "approval", "B."]);
+    expect(turns[1].nextSteps).toEqual(["X"]);
   });
 });
 
