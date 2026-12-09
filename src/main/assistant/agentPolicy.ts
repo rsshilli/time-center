@@ -106,6 +106,30 @@ const BROWSER_READS = new Set([
   "browser_tabs",
 ]);
 
+/** The Claude in Chrome server, which drives Ryan's own logged-in Chrome. */
+const CHROME_SERVER = "claude-in-chrome";
+
+/** Claude in Chrome tools that only say what's connected and open, which even a scheduled run may call. */
+const CHROME_STATUS = new Set(["tabs_context_mcp", "list_connected_browsers"]);
+
+/**
+ * Claude in Chrome tools that only look, never type, click or run a script. `navigate` is checked separately
+ * (chromeNavigateLooks), since opening an address in a signed-in browser can do something.
+ */
+const CHROME_READS = new Set([
+  ...CHROME_STATUS,
+  // Opens an empty tab; it takes no address.
+  "tabs_create_mcp",
+  "read_page",
+  "get_page_text",
+  "find",
+  "read_console_messages",
+  "read_network_requests",
+]);
+
+/** What Claude in Chrome's `computer` tool may do without a card: look and scroll, never click or type. */
+const CHROME_LOOKS = new Set(["screenshot", "scroll", "scroll_to", "wait", "zoom", "hover"]);
+
 /** Shell commands that only look, which run without a card when nothing in the command writes. */
 const READ_COMMANDS = new Set([
   "ls",
@@ -319,6 +343,10 @@ export function permissionNeed(toolName: string, input: Record<string, unknown>,
   if (context.scheduled && SCHEDULE_TOOLS.has(toolName)) {
     return { kind: "deny", message: "A scheduled run can't set up or cancel scheduled tasks. Say in your report what you would change, so Ryan can ask." };
   }
+  // His Chrome is signed in to everything and he may be using it: nobody watching means hands off.
+  if (context.scheduled && toolName.startsWith(`mcp__${CHROME_SERVER}__`) && !CHROME_STATUS.has(toolName.slice(CHROME_SERVER.length + 7))) {
+    return { kind: "deny", message: "A scheduled run doesn't use Ryan's own Chrome. Use the Playwright browser tools for public pages, or say in your report what you'd look at." };
+  }
   if (looksOnly(toolName, input) || writesInside(toolName, input, context.workspaceDir)) {
     return { kind: "allow" };
   }
@@ -373,6 +401,9 @@ export function qbdcodeAllows(guard: QbdcodeGuard, toolName: string, input: Reco
     const globs = toolName === "Glob" ? [input.pattern] : [input.glob];
     return !globs.some((glob) => typeof glob === "string" && qbdcodeDeniesGlob(glob));
   }
+  if (toolName === `mcp__${CHROME_SERVER}__navigate` && typeof input.url === "string" && chromeOddAddress(input.url)) {
+    return false;
+  }
   return true;
 }
 
@@ -385,7 +416,7 @@ export function qbdcodeAllows(guard: QbdcodeGuard, toolName: string, input: Reco
  */
 export function canAlwaysAllow(toolName: string): boolean {
   const parts = /^mcp__(.+?)__(.+)$/.exec(toolName);
-  return parts !== null && parts[1] !== "playwright" && parts[1] !== SERVER_NAME;
+  return parts !== null && parts[1] !== "playwright" && parts[1] !== CHROME_SERVER && parts[1] !== SERVER_NAME;
 }
 
 /**
@@ -418,6 +449,10 @@ export function yoloAllows(toolName: string, input: Record<string, unknown>): bo
   const [, server, tool] = parts;
   if (server === "playwright" || server === "fetch" || server === SERVER_NAME) {
     return true;
+  }
+  // This stricter YOLO (no QbDCode guard, or a scheduled run) only lets Chrome look: it is signed in to everything.
+  if (server === CHROME_SERVER) {
+    return looksOnly(toolName, input);
   }
   return connectorReads(tool) || connectorPrivate(server, tool) || YOLO_CONNECTOR_READS.has(`${server}__${tool}`);
 }
@@ -1756,10 +1791,41 @@ export function looksOnly(toolName: string, input: Record<string, unknown>): boo
   if (server === "playwright") {
     return BROWSER_READS.has(tool) && !(tool === "browser_tabs" && input.action !== undefined && input.action !== "list");
   }
+  if (server === CHROME_SERVER) {
+    if (tool === "navigate") {
+      return chromeNavigateLooks(input);
+    }
+    return CHROME_READS.has(tool) || (tool === "computer" && CHROME_LOOKS.has(String(input.action)) && input.save_to_disk !== true);
+  }
   if (server === "fetch") {
     return true;
   }
   return connectorReads(tool);
+}
+
+/**
+ * Whether opening an address in Ryan's Chrome only looks: a plain web address, without `force` (which throws away
+ * unsaved changes) and not back/forward (which can send a form again). A page RyanBot just read could hold a link
+ * that does something when visited signed in; that's the remaining risk of looking freely.
+ * @param input The navigate tool's input.
+ * @returns Whether it runs without a card.
+ */
+function chromeNavigateLooks(input: Record<string, unknown>): boolean {
+  const url = typeof input.url === "string" ? input.url.trim() : "";
+  if (input.force === true || url === "" || /^(back|forward)$/i.test(url)) {
+    return false;
+  }
+  return !chromeOddAddress(url) && (/^https?:\/\//i.test(url) || !/^[a-z][a-z0-9+.-]*:/i.test(url));
+}
+
+/**
+ * Whether an address isn't a web page at all (`javascript:`, `data:`, `file:`, `chrome:`…). Opening one in Ryan's
+ * Chrome always asks, YOLO too.
+ * @param url The address.
+ * @returns True for an address that runs code or opens local or browser pages.
+ */
+export function chromeOddAddress(url: string): boolean {
+  return /^\s*(javascript|data|file|chrome|chrome-extension|chrome-search|about|view-source|blob|filesystem|devtools):/i.test(url);
 }
 
 /**
@@ -2166,9 +2232,10 @@ export function toolTitle(toolName: string): string {
   if (!parts) {
     return toolName;
   }
-  const server = parts[1] === "playwright" ? "Browser" : parts[1].replace(/^claude_ai_/, "").replace(/_/g, " ");
+  const server = parts[1] === "playwright" ? "Browser" : parts[1] === CHROME_SERVER ? "Chrome" : parts[1].replace(/^claude_ai_/, "").replace(/_/g, " ");
   const tool = parts[2]
     .replace(/^browser_/, "")
+    .replace(/_mcp$/, "")
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .replace(/_/g, " ")
     .toLowerCase();

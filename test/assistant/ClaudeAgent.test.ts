@@ -199,6 +199,7 @@ describe("agentArgs", () => {
     expect(after("--resume")).toBe("s1");
     expect(after("--mcp-config")).toBe("/tmp/ryanbot-mcp-x/mcp.json");
     expect(args).not.toContain("--strict-mcp-config");
+    expect(args).toContain("--chrome");
     expect(agentArgs(request(), "/x")).not.toContain("--resume");
   });
 });

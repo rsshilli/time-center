@@ -167,6 +167,8 @@ export function agentArgs(request: AgentRequest, mcpConfigPath: string): string[
     request.disallowedTools.join(","),
     "--add-dir",
     homedir(),
+    // Claude in Chrome: drives Ryan's own logged-in Chrome through the extension (mcp__claude-in-chrome__*).
+    "--chrome",
     "--max-turns",
     String(MAX_AGENT_TURNS),
     ...(request.resume ? ["--resume", request.resume] : []),

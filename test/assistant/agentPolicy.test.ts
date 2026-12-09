@@ -1120,7 +1120,75 @@ describe("canAlwaysAllow", () => {
     expect(canAlwaysAllow("Bash")).toBe(false);
     expect(canAlwaysAllow("Write")).toBe(false);
     expect(canAlwaysAllow("mcp__playwright__browser_click")).toBe(false);
+    expect(canAlwaysAllow("mcp__claude-in-chrome__computer")).toBe(false);
     expect(canAlwaysAllow("mcp__timecenter__schedule_task")).toBe(false);
+  });
+});
+
+describe("permissionNeed for Claude in Chrome", () => {
+  const careful = { workspaceDir: "/Users/x/RyanBot", scheduled: false, allowedInChat: new Set<string>(), alwaysCommands: [] as string[] };
+
+  it("should let RyanBot look at Ryan's Chrome without a card but ask before clicking, typing or running a script", () => {
+    const looks: [string, Record<string, unknown>][] = [
+      ["tabs_context_mcp", {}],
+      ["tabs_create_mcp", {}],
+      ["navigate", { url: "https://example.com", tabId: 1 }],
+      ["read_page", { tabId: 1 }],
+      ["get_page_text", { tabId: 1 }],
+      ["find", { query: "submit button", tabId: 1 }],
+      ["computer", { action: "screenshot", tabId: 1 }],
+      ["computer", { action: "scroll", tabId: 1 }],
+    ];
+    for (const [tool, input] of looks) {
+      expect(permissionNeed(`mcp__claude-in-chrome__${tool}`, input, careful).kind, tool).toBe("allow");
+    }
+    const acts: [string, Record<string, unknown>][] = [
+      ["computer", { action: "left_click", coordinate: [1, 2], tabId: 1 }],
+      ["computer", { action: "type", text: "hi", tabId: 1 }],
+      ["computer", {}],
+      ["form_input", { ref: "e1", value: "x", tabId: 1 }],
+      ["javascript_tool", { text: "document.cookie", tabId: 1 }],
+      ["file_upload", { tabId: 1 }],
+      ["tabs_close_mcp", { tabId: 1 }],
+      ["browser_batch", {}],
+    ];
+    for (const [tool, input] of acts) {
+      expect(permissionNeed(`mcp__claude-in-chrome__${tool}`, input, careful).kind, tool).toBe("ask");
+    }
+  });
+
+  it("should let a YOLO chat drive Chrome without cards only when QbDCode's guard is installed", () => {
+    const guard = { commandProblem: () => null };
+    expect(permissionNeed("mcp__claude-in-chrome__computer", { action: "left_click" }, { ...careful, yolo: true, guard }).kind).toBe("allow");
+    expect(permissionNeed("mcp__claude-in-chrome__javascript_tool", { text: "x" }, { ...careful, yolo: true }).kind).toBe("ask");
+    expect(permissionNeed("mcp__claude-in-chrome__read_page", { tabId: 1 }, { ...careful, yolo: true }).kind).toBe("allow");
+  });
+
+  it("should open only plain web addresses in Chrome without a card, and never odd ones even in YOLO", () => {
+    const navigate = (input: Record<string, unknown>, extra = {}) => permissionNeed("mcp__claude-in-chrome__navigate", input, { ...careful, ...extra }).kind;
+    expect(navigate({ url: "https://mail.google.com", tabId: 1 })).toBe("allow");
+    expect(navigate({ url: "example.com/page", tabId: 1 })).toBe("allow");
+    for (const input of [{ url: "javascript:alert(1)" }, { url: "data:text/html,x" }, { url: "file:///etc/hosts" }, { url: "chrome://settings" }, { url: "back" }, { url: "https://x.com", force: true }, {}]) {
+      expect(navigate(input), JSON.stringify(input)).toBe("ask");
+    }
+    const guard = { commandProblem: () => null };
+    expect(navigate({ url: "javascript:alert(1)" }, { yolo: true, guard })).toBe("ask");
+    expect(navigate({ url: "back" }, { yolo: true, guard })).toBe("allow");
+  });
+
+  it("should ask before a Chrome screenshot that saves a file", () => {
+    expect(permissionNeed("mcp__claude-in-chrome__computer", { action: "screenshot", save_to_disk: true }, careful).kind).toBe("ask");
+  });
+
+  it("should keep a scheduled run out of Ryan's Chrome, YOLO or not, except to see what's connected", () => {
+    const guard = { commandProblem: () => null };
+    for (const extra of [{}, { yolo: true }, { yolo: true, guard }]) {
+      const scheduled = { ...careful, scheduled: true, ...extra };
+      expect(permissionNeed("mcp__claude-in-chrome__javascript_tool", { text: "x" }, scheduled).kind).toBe("deny");
+      expect(permissionNeed("mcp__claude-in-chrome__navigate", { url: "https://x.com" }, scheduled).kind).toBe("deny");
+      expect(permissionNeed("mcp__claude-in-chrome__get_page_text", { tabId: 1 }, scheduled).kind).toBe("deny");
+      expect(permissionNeed("mcp__claude-in-chrome__list_connected_browsers", {}, scheduled).kind).toBe("allow");
+    }
   });
 });
 
@@ -1271,5 +1339,7 @@ describe("toolTitle", () => {
     expect(toolTitle("mcp__claude_ai_Google_Calendar__list_events")).toBe("Google Calendar: list events");
     expect(toolTitle("mcp__claude_ai_Atlassian_MCP__getJiraIssue")).toBe("Atlassian MCP: get jira issue");
     expect(toolTitle("mcp__playwright__browser_navigate")).toBe("Browser: navigate");
+    expect(toolTitle("mcp__claude-in-chrome__form_input")).toBe("Chrome: form input");
+    expect(toolTitle("mcp__claude-in-chrome__tabs_create_mcp")).toBe("Chrome: tabs create");
   });
 });
