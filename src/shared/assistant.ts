@@ -80,7 +80,12 @@ export interface AssistantTurn {
   attachments: AssistantAttachment[];
   /** Next steps a reply offers to take, each shown as a button that sends it as your next message; empty otherwise. */
   nextSteps: string[];
+  /** For a message you sent while RyanBot was answering: whether it has read it yet; null otherwise. */
+  nudge: NudgeState | null;
 }
+
+/** A message sent while RyanBot was answering: waiting to be read, or read. */
+export type NudgeState = "waiting" | "read";
 
 /** A conversation with everything said in it. */
 export interface AssistantThread {

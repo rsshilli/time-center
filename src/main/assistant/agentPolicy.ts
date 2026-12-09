@@ -59,9 +59,32 @@ const STEERING_FILE = /^(SOUL|AGENTS|CLAUDE)(\.local)?\.md$/i;
  */
 const READ_VERB = /^(get|list|search|read|fetch|query|find|describe|download|view|lookup|whoami|retrieve|count|preview|executeRead)(?=_|[A-Z]|$)/;
 
-/** Places that hold passwords, keys and logins. Reading them always shows a card. */
-const SECRET_PATH =
-  /(^|[\s/'"=:])(\.ssh|\.aws|\.gnupg|\.config\/gh|\.netrc|\.env[^\s/'"]*|\.envrc|\.docker\/config\.json|\.kube|\.npmrc|\.pypirc|\.git-credentials|\.password-store|\.credentials\.json|\.claude\.json|\.qbdcode\/claude-accounts|\.config\/gcloud|\.azure|\.config\/op|\.config\/hub|\.pgpass|\.vault-token|\.cargo\/credentials(\.toml)?|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|\.terraform\.d|\.terraformrc|\.circleci|\.yarnrc(\.yml)?|\.config\/(netlify|vercel|heroku|stripe|doctl|configstore|hcloud|flyctl)|\.fly|\.vercel|\.netlify|\.boto|\.s3cfg|\.my\.cnf|\.(zsh|bash|psql|mysql|node_repl|python)_history|Library\/Messages|Library\/Mail|Library\/Keychains|Library\/Cookies|Library\/Safari|Library\/Application Support\/(Google\/Chrome|Microsoft Edge|BraveSoftware|Firefox|Arc))(?=$|[\s/'"])/i;
+/**
+ * Places that hold passwords, keys and logins. Reading them always shows a card. One part of a login folder is
+ * exempt: the tool-results folder of RyanBot's own sessions, where Claude Code saves a tool's output when it is too
+ * long to show (a CircleCI log, say) and then reads it back. Only a file directly in it, never `..`; writing there
+ * still asks (PERSISTENT_PATH), and a named file that is a link asks (linkedToolResult). `.circleci` asks wherever it
+ * is, since `~/.circleci/cli.yml` holds the CircleCI token and the home folder has too many spellings to recognise
+ * (`~/./`, `$HOME//`, `~ryan`, `/System/Volumes/Data/Users/…`, a bare `cd`); a named file in a repo's `.circleci`
+ * other than `cli.yml` (`.circleci/config.yml`) runs.
+ */
+const SECRET_PATH = {
+  /**
+   * Whether the text names a secret place, once `//` and `/./` are squeezed out of its paths (`~/.qbdcode//x`).
+   * @param text A command, a word or a path.
+   * @returns Whether it names one.
+   */
+  test(text: string): boolean {
+    return SECRET_PATTERN.test(text.replace(/\/(?:\.\/)+/g, "/").replace(/\/{2,}/g, "/"));
+  },
+};
+
+/**
+ * The pattern behind SECRET_PATH. The `.qbdcode` and `.claude` folders themselves count (a `grep -r` of either reads
+ * every login under it); files inside them that aren't logins don't.
+ */
+const SECRET_PATTERN =
+  /(^|[\s/'"=:])(\.qbdcode(?=\/?(?:$|[\s'";|&)]))|\.claude(?=\/?(?:$|[\s'";|&)]))|\.ssh|\.aws|\.gnupg|\.config\/gh|\.netrc|\.env[^\s/'"]*|\.envrc|\.docker\/config\.json|\.kube|\.npmrc|\.pypirc|\.git-credentials|\.password-store|\.credentials\.json|\.claude\.json|\.qbdcode\/claude-accounts(?!\/[^\s/'"]+\/projects\/[^\s/'"]*-RyanBot\/[0-9a-f-]{36}\/tool-results(?:\/(?!\.\.?(?=$|[\s'";|&)]))[^\s/'";|&)]+)?(?=$|[\s'";|&)]))|\.config\/gcloud|\.azure|\.config\/op|\.config\/hub|\.pgpass|\.vault-token|\.cargo\/credentials(\.toml)?|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|\.terraform\.d|\.terraformrc|\.circleci(?!\/(?!cli\.yml(?=$|[\s'";|&)]))[^\s/'"*?[;|&)]+(?=$|[\s'";|&)]))|\.yarnrc(\.yml)?|\.config\/(netlify|vercel|heroku|stripe|doctl|configstore|hcloud|flyctl)|\.fly|\.vercel|\.netlify|\.boto|\.s3cfg|\.my\.cnf|\.(zsh|bash|psql|mysql|node_repl|python)_history|Library\/Messages|Library\/Mail|Library\/Keychains|Library\/Cookies|Library\/Safari|Library\/Application Support\/(Google\/Chrome|Microsoft Edge|BraveSoftware|Firefox|Arc))(?=$|[\s/'"])/i;
 
 /** Browser tools that only look or move around, never type or click. */
 const BROWSER_READS = new Set([
@@ -235,7 +258,8 @@ const PERSISTENT_PATH = new RegExp(
     // Folders whose files run by themselves or steer an agent or editor.
     // Anything inside a git folder, a bare repo's included (`repo.git/hooks`, `.git/config`, `.git/modules/x/hooks`).
     String.raw`(^|\/)[^/]*\.git\/`,
-    // Folders whose files run by themselves or steer an agent or editor.
+    // Folders whose files run by themselves or steer an agent or editor. RyanBot's saved tool output under .qbdcode
+    // is included: Claude Code writes it, RyanBot only reads it, and a link written there could lead to settings.json.
     String.raw`(^|\/)(\.husky|LaunchAgents|LaunchDaemons|Library\/StartupItems|\.claude|\.qbdcode|\.codex|\.gemini|\.cursor|\.windsurf|\.continue|\.clinerules|\.amazonq|\.config\/(git|fish|zsh|nvim|gh|direnv|karabiner|autostart)|\.vscode|\.idea|\.oh-my-zsh|\.zsh|\.zfunc|\.vim|\.emacs\.d|\.hammerspoon|\.ipython\/[^/]+\/startup|\.config\/go|Library\/Application Support\/(Code|Cursor|Windsurf|VSCodium|Code - Insiders)\/User|Library\/Application Support\/(go|Time Center))(\/|$)`,
     // Single files: shell and tool start-up files, agent instructions, MCP servers, git's config.
     String.raw`(^|\/)\.(zshrc|zprofile|zshenv|zlogin|zlogout|bashrc|bash_profile|bash_login|bash_aliases|bash_logout|profile|kshrc|inputrc|gitconfig|vimrc|gvimrc|exrc|nanorc|tmux\.conf|screenrc|ssh\/(config|rc|environment)|curlrc|wgetrc|npmrc|yarnrc(\.yml)?|gemrc|pythonrc(\.py)?|irbrc|pryrc|psqlrc|sqliterc|lldbinit|gdbinit|emacs|envrc|mcp\.json|cursorrules|windsurfrules|aider[^/]*|pre-commit-config\.yaml)$`,
@@ -440,6 +464,10 @@ export function touchesSecret(command: string): boolean {
     for (let index = 0; index < words.length; index += 1) {
       const text = words[index].text;
       if ((text === "cd" || text === "pushd" || text === "-C") && words[index + 1]) {
+        // From inside a login folder (even RyanBot's own tool output) a later `cd ..` or `cat ../x` reaches the login.
+        if (/\.qbdcode\/claude-accounts/i.test(words[index + 1].text)) {
+          return true;
+        }
         folders.push(words[index + 1].text.replace(/\/+$/, ""));
         continue;
       }
@@ -478,10 +506,70 @@ const DOT_FOLDER_WILDCARD = /(~|\$HOME|\$\{HOME\}|\/Users\/[^/\s]+)\/\.[^\s]*[*?
  * @returns Whether it runs without asking.
  */
 export function yoloCommandRuns(command: string): boolean {
-  if (touchesSecret(command) || writesPersistent(command)) {
+  const filled = fillVariables(command);
+  if (TRANSFORMED_VARIABLE.test(command) || touchesSecret(command) || writesPersistent(command) || touchesSecret(filled) || writesPersistent(filled) || linkedToolResult(filled)) {
     return false;
   }
   return shellSegments(command).every((words) => segmentRuns(words));
+}
+
+/**
+ * A `${…}` that does more than name a variable (`${x%%/projects*}`, `${q:-.zshrc}`, `${!ref}`, `${#x}`): what it
+ * becomes is only known when it runs, so it can turn an allowed path into a login or a start-up file. It asks.
+ */
+const TRANSFORMED_VARIABLE = /\$\{(?![A-Za-z_][A-Za-z0-9_]*\})/;
+
+/**
+ * The command with each variable set in it (`F=…`, `for f in …`) replaced by its value where it's used, so a path
+ * built up in variables is checked whole: `a=~/.zs; b=hrc; cp x $a$b` writes ~/.zshrc, and `D=<tool-results>;
+ * cat $D/../../.credentials.json` reads a login. A variable set more than once stands for all its values.
+ * @param command The command line.
+ * @returns The command with values filled in, or the command unchanged when it sets none.
+ */
+export function fillVariables(command: string): string {
+  const values = new Map<string, string[]>();
+  for (const words of shellSegments(command)) {
+    for (let index = 0; index < words.length; index += 1) {
+      const word = words[index];
+      const assignment = !word.dynamic && /^([A-Za-z_][A-Za-z0-9_]*)\+?=(.*)$/s.exec(word.text);
+      if (assignment) {
+        values.set(assignment[1], [...(values.get(assignment[1]) ?? []), assignment[2]]);
+      }
+      if ((word.text === "for" || word.text === "select") && words[index + 1] && words[index + 2]?.text === "in") {
+        const loopValues = words.slice(index + 3).filter((item) => !item.redirect).map((item) => item.text);
+        values.set(words[index + 1].text, [...(values.get(words[index + 1].text) ?? []), ...loopValues]);
+      }
+    }
+  }
+  if (values.size === 0) {
+    return command;
+  }
+  return command.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (match, braced: string | undefined, plain: string | undefined) => {
+    const found = values.get(braced ?? plain ?? "");
+    return found === undefined ? match : found.join(" ");
+  });
+}
+
+/**
+ * Whether the command names a file in RyanBot's saved tool output that is a link (or has another name elsewhere), which
+ * could lead out of that folder to a login or a settings file. Writing there asks anyway, so this only matters for a
+ * link that got there some other way.
+ * @param command The command line, with variables filled in.
+ * @returns Whether it should still ask in YOLO.
+ */
+function linkedToolResult(command: string): boolean {
+  for (const match of command.matchAll(/(?:~|\/[^\s'";|&)]*?)\/\.qbdcode\/claude-accounts\/[^\s/'"]+\/projects\/[^\s/'"]*-RyanBot\/[0-9a-f-]{36}\/tool-results(?:\/[^\s/'";|&)]+)?/gi)) {
+    const path = match[0].startsWith("~") ? `${homedir()}${match[0].slice(1)}` : match[0];
+    try {
+      const stats = lstatSync(path);
+      if (stats.isSymbolicLink() || (stats.isFile() && stats.nlink > 1)) {
+        return true;
+      }
+    } catch {
+      // A file that isn't there yet can't lead anywhere.
+    }
+  }
+  return false;
 }
 
 /**
@@ -495,12 +583,13 @@ function segmentRuns(words: readonly ShellWord[]): boolean {
     return false;
   }
   let index = 0;
+  const assigned: string[] = [];
   while (index < words.length) {
     const word = words[index];
     const keyword = !word.dynamic && SHELL_KEYWORDS.has(word.text);
     const assignment = !word.dynamic && /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(word.text);
-    if (assignment && variableSteers(assignment[1])) {
-      return false;
+    if (assignment) {
+      assigned.push(assignment[1]);
     }
     if (word.redirect || keyword || assignment) {
       index += 1;
@@ -509,7 +598,12 @@ function segmentRuns(words: readonly ShellWord[]): boolean {
     break;
   }
   if (index >= words.length) {
-    return true;
+    // `F=/some/file;` on its own sets a shell variable that no program sees unless it's exported, so only the
+    // shell's own variables and ones that may already be exported ask.
+    return !assigned.some((name) => shellVariableSteers(name));
+  }
+  if (assigned.some((name) => variableSteers(name))) {
+    return false;
   }
   const program = words[index];
   if (program.dynamic || program.glob) {
@@ -543,6 +637,31 @@ function variableSteers(name: string): boolean {
   }
   return /^[A-Z0-9_]+$/.test(name) && !SAFE_VARIABLES.test(name);
 }
+
+/**
+ * Whether setting a variable on its own (`NAME=value;`, no program after it) could change what runs. The shell reads
+ * some itself (PATH, IFS, PS4, BASH_ENV…), and one already exported (EDITOR, GIT_DIR, AWS_PROFILE…) stays exported
+ * with the new value, so those ask, as does any name already in the environment RyanBot runs in (LESSOPEN set up by
+ * Homebrew, Claude Code's own CLAUDECODE) and the lowercase proxies curl and git read. A name like F, DIR, OUT or LOGS
+ * that isn't exported is only the shell's.
+ * @param name The variable's name.
+ * @returns Whether that assignment should ask.
+ */
+function shellVariableSteers(name: string): boolean {
+  return (
+    /_config_|^npm_|^yarn_|_proxy$/i.test(name) ||
+    STEERING_VARIABLE.test(name) ||
+    AGENT_VARIABLE.test(name) ||
+    Object.prototype.hasOwnProperty.call(process.env, name)
+  );
+}
+
+/** Variables Claude Code, QbDCode and pagers set or read that may be exported in RyanBot's shell without being in ours. */
+const AGENT_VARIABLE = /^(CLAUDE.*|QBDCODE.*|ANTHROPIC.*|MCP_.*|LESS.*|MAN.*|BC_.*|LEDGER.*|OLDPWD|PWD|TERM.*)$/;
+
+/** Variables the shell reads itself, or that programs read and that may already be exported. */
+const STEERING_VARIABLE =
+  /^(PATH|IFS|HOME|CDPATH|ENV|BASH_ENV|BASH_.*|SHELLOPTS|BASHOPTS|PS\d|PROMPT_COMMAND|GLOBIGNORE|EXECIGNORE|POSIXLY_CORRECT|ZDOTDIR|FPATH|EDITOR|VISUAL|PAGER|BROWSER|SHELL|TMPDIR|USER|LOGNAME|MAIL.*|HIST.*|LD_.*|DYLD_.*|GIT_.*|SSH_.*|GPG_.*|AWS_.*|GH_.*|GITHUB_.*|GITLAB_.*|DOCKER_.*|KUBECONFIG|CLAUDE_.*|ANTHROPIC_.*|OPENAI_.*|NODE_.*|NPM_.*|YARN_.*|PNPM_.*|PYTHON.*|PIP_.*|VIRTUAL_ENV|CONDA_.*|PERL.*|RUBY.*|GEM_.*|BUNDLE_.*|JAVA.*|GRADLE_.*|MAVEN_.*|GO.*|CARGO_.*|RUSTUP_.*|CURL_.*|WGET.*|HTTPS?_PROXY|ALL_PROXY|NO_PROXY|SSL_.*|REQUESTS_.*|.*_OPTIONS|.*_OPTS|.*_FLAGS|.*_TOKEN|.*_KEY|.*_SECRET|.*PASSWORD.*|.*_CONFIG.*|.*_COMMAND|.*_CMD|.*_HOME|.*_PATH|.*_HOST|.*_URL|.*_ENDPOINT.*|.*_PROFILE|.*_REGION)$/;
 
 /** All-capitals variables that only change formatting, time zone, mode or logging, never which program runs or where it connects. */
 const SAFE_VARIABLES =
@@ -664,7 +783,7 @@ const YOLO_PROGRAMS: Readonly<Record<string, ArgsRule>> = {
   // `set -a` exports every variable set after it, and `set -k` passes `NAME=value` words anywhere on a line into the
   // program's environment; namesSafe can see neither.
   set: (args) => args.length > 0 && !args.some((arg) => /^[-+][A-Za-z]*[ak]/.test(arg.text) || /^(allexport|keyword)$/.test(arg.text)),
-  aws: (args) => !cloudOutward(args),
+  aws: (args) => !cloudOutward(args) || s3DownloadToTmp(args),
   gcloud: (args) => !cloudOutward(args),
   az: (args) => !cloudOutward(args),
   kubectl: (args) => !cloudOutward(args),
@@ -857,12 +976,13 @@ function findRuns(args: readonly ShellWord[]): boolean {
 }
 
 /**
- * awk can run commands (`system(…)`, `"cmd" | getline`), so a program using either, or any pipe, asks.
+ * awk can run commands (`system(…)`, `"cmd" | getline`, `print | "cmd"`, `|&`), so a program using either, or any
+ * single pipe, asks. awk's "or" (`||`) is not a pipe and runs.
  * @param args awk's arguments.
  * @returns Whether it runs without asking.
  */
 function awkRuns(args: readonly ShellWord[]): boolean {
-  return !args.some((arg) => arg.dynamic || /system|getline|\|/.test(arg.text));
+  return !args.some((arg) => arg.dynamic || /system|getline|\|/.test(arg.text.replace(/\|\|/g, "")));
 }
 
 /**
@@ -1281,6 +1401,11 @@ export function writesPersistent(command: string): boolean {
       if (word.redirect && word.dynamic) {
         return true;
       }
+      // `F=~/.zshrc;` on its own writes nothing; where $F is used later is checked with the value filled in
+      // (yoloCommandRuns → fillVariables).
+      if (start === null && !word.redirect && !word.dynamic && /^[A-Za-z_][A-Za-z0-9_]*=/.test(word.text)) {
+        continue;
+      }
       // A pattern can name a protected place without spelling it (`.git/hook?/`, `~/.zsh?c`).
       if (word.glob && (word.redirect || !reader) && (/\.git|Library\/|SOUL|AGENTS|CLAUDE|GEMINI|bin\//i.test(word.text) || word.text.split("/").some((part) => part.startsWith(".") && /[*?[]/.test(part)))) {
         return true;
@@ -1356,6 +1481,36 @@ function cloudOutward(args: readonly ShellWord[]): boolean {
 }
 
 /**
+ * Whether an aws command only copies from S3 into /tmp (`aws s3 cp s3://bucket/key /tmp/file`), which downloads and
+ * changes nothing in the cloud. Any option that takes a value, an upload, or a destination outside /tmp still asks.
+ * @param args The arguments after `aws`.
+ * @returns Whether it's such a download.
+ */
+function s3DownloadToTmp(args: readonly ShellWord[]): boolean {
+  if (args.some((arg) => arg.dynamic || CLOUD_SECRET.test(arg.text))) {
+    return false;
+  }
+  // The shell reader leaves the `2` of `2>&1` behind as a word of its own; aws would refuse it as an argument anyway.
+  const kept = args.filter((arg, at) => !HARMLESS_REDIRECT.test(arg.text) && !(at === args.length - 1 && /^[12]$/.test(arg.text)));
+  const flags = kept.filter((arg) => arg.text.startsWith("-")).map((arg) => arg.text);
+  const words = kept.filter((arg) => !arg.text.startsWith("-")).map((arg) => arg.text);
+  if (!flags.every((flag) => S3_DOWNLOAD_FLAGS.has(flag)) || words.length !== 4) {
+    return false;
+  }
+  const [service, action, source, destination] = words;
+  return (
+    service === "s3" &&
+    (action === "cp" || action === "sync") &&
+    source.startsWith("s3://") &&
+    /^\/(private\/)?tmp\/[^\s]*$/.test(destination) &&
+    !destination.split("/").includes("..")
+  );
+}
+
+/** Options an S3 download to /tmp may carry: none of them takes a value. */
+const S3_DOWNLOAD_FLAGS = new Set(["--recursive", "--quiet", "--only-show-errors", "--no-progress", "--dryrun"]);
+
+/**
  * The command a shell's `-c` or `eval` runs, so checks can look inside it.
  * @param words The simple command.
  * @param start Its program's index.
@@ -1420,8 +1575,14 @@ export function looksOnly(toolName: string, input: Record<string, unknown>): boo
  * @returns Whether it can run without asking.
  */
 function readsSafely(toolName: string, input: Record<string, unknown>): boolean {
-  if (SECRET_PATH.test(JSON.stringify(input))) {
+  if (SECRET_PATH.test(JSON.stringify(input)) || linkedToolResult(JSON.stringify(input))) {
     return false;
+  }
+  // A Glob or Grep pattern that climbs (`../../../*`) lists what's above the folder it was given.
+  for (const key of ["pattern", "glob"]) {
+    if (typeof input[key] === "string" && /(^|\/)\.\.(\/|$)/.test(input[key] as string)) {
+      return false;
+    }
   }
   return !(toolName === "Grep" && typeof input.path === "string" && coversHome(input.path));
 }
@@ -1434,7 +1595,8 @@ function readsSafely(toolName: string, input: Record<string, unknown>): boolean 
  */
 export function readOnlyCommand(command: string): boolean {
   const pieces = shellPieces(command.trim());
-  if (pieces === null || SECRET_PATH.test(pieces.flat().join(" "))) {
+  const filled = fillVariables(command);
+  if (pieces === null || TRANSFORMED_VARIABLE.test(command) || SECRET_PATH.test(pieces.flat().join(" ")) || SECRET_PATH.test(filled) || linkedToolResult(filled)) {
     return false;
   }
   return pieces.every(readOnlyPiece);

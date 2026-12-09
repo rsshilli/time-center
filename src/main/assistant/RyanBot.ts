@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   type AssistantApproval,
   type AssistantConversation,
@@ -11,7 +12,7 @@ import {
 import type { AssistantAttachment } from "../../shared/attachments";
 import type { AttachmentStore } from "./AttachmentStore";
 import type { AssistantStore, ContentBlock, StoredApproval, StoredMessage, StoredStep } from "./AssistantStore";
-import type { AgentEvent, AgentResult, ClaudeAgent } from "./ClaudeAgent";
+import type { AgentEvent, AgentResult, ClaudeAgent, Nudge } from "./ClaudeAgent";
 import { APPROVE_TOOL, type McpOpening, type McpServer, SERVER_NAME, permissionAnswer } from "./McpServer";
 import { BLOCKED_TOOLS, READ_TOOLS, canAlwaysAllow, commandRulesFor, describePermission, permissionNeed, stepLabel } from "./agentPolicy";
 import type { AlwaysCommands } from "./alwaysCommands";
@@ -112,6 +113,14 @@ export class RyanBot {
   private readonly permissions = new Map<number, { conversationId: number; resolve(answer: PermissionAnswer): void }>();
   /** Tools you chose "Always allow in this chat" for, by conversation, until Time Center quits. */
   private readonly allowedInChat = new Map<number, Set<string>>();
+  /** Each reply being written, by conversation, so a nudge can hand back the same promise. */
+  private readonly running = new Map<number, Sent["done"]>();
+  /** How to send a nudge into the Claude Code run answering each conversation, while it takes them. */
+  private readonly nudgers = new Map<number, Nudge>();
+  /** Nudges not yet sent to Claude Code (the run hadn't started, or had stopped taking them), by conversation. */
+  private readonly unsent = new Map<number, Array<{ messageId: number; content: ContentBlock[] }>>();
+  /** The nudges each sent message id stands for, until Claude reads it. */
+  private readonly sentNudges = new Map<string, { conversationId: number; messageIds: number[] }>();
 
   /** @param deps The store, the agent, the tools and what Approve does. */
   constructor(private readonly deps: RyanBotDeps) {}
@@ -138,7 +147,12 @@ export class RyanBot {
       throw new Error("That conversation has been deleted.");
     }
     if (conversationId !== null && this.busy.has(conversationId)) {
-      throw new Error(`${this.deps.name()} is still answering in this chat.`);
+      const running = this.running.get(conversationId);
+      if (options.scheduled || !running) {
+        throw new Error(`${this.deps.name()} is still answering in this chat.`);
+      }
+      this.nudge(conversationId, text.trim(), attachments);
+      return { conversationId, done: running };
     }
     const title = text.trim() === "" ? titleFrom(attachments[0].name) : titleFrom(text);
     const id = conversationId ?? store.createConversation(title, this.deps.now(), options.taskId ?? null);
@@ -167,9 +181,68 @@ export class RyanBot {
     const done = this.answer(id, options.scheduled ? firstId : null, stop.signal).finally(() => {
       this.busy.delete(id);
       this.stops.delete(id);
+      this.running.delete(id);
+      this.forgetNudges(id);
       this.deps.onChange(id);
     });
+    this.running.set(id, done);
     return { conversationId: id, done };
+  }
+
+  /**
+   * Sends a message into the reply being written (a nudge). It's saved as waiting, then marked read once Claude has
+   * read it; one that reaches Claude Code too late for this round gets a round of its own before the reply ends.
+   * @param conversationId The conversation being answered.
+   * @param text What you said, trimmed; may be empty when there are files.
+   * @param attachments Files sent with it, already saved.
+   */
+  private nudge(conversationId: number, text: string, attachments: readonly AssistantAttachment[]): void {
+    const { store } = this.deps;
+    const content: ContentBlock[] = [];
+    if (text !== "") {
+      content.push({ type: "text", text });
+    }
+    content.push(...attachments.map((attachment) => ({ type: "attachment", ...attachment })));
+    const messageId = store.addMessage(conversationId, "user", content, this.deps.now(), { nudge: "waiting" });
+    const rows = store.listMessages(conversationId);
+    const [forClaude] = withAttachments([{ role: "user", content }], (file) => this.deps.attachments.read(file), failedFiles(rows));
+    const queued = this.unsent.get(conversationId) ?? [];
+    queued.push({ messageId, content: forClaude.content });
+    this.unsent.set(conversationId, queued);
+    this.sendNudges(conversationId);
+    this.deps.onChange(conversationId);
+  }
+
+  /**
+   * Hands every unsent nudge to the Claude Code run, if it's taking them; the rest stay queued.
+   * @param conversationId The conversation.
+   */
+  private sendNudges(conversationId: number): void {
+    const send = this.nudgers.get(conversationId);
+    const queued = this.unsent.get(conversationId) ?? [];
+    while (send && queued.length > 0) {
+      const uuid = randomUUID();
+      if (!send(queued[0].content, uuid)) {
+        break;
+      }
+      const [sent] = queued.splice(0, 1);
+      this.sentNudges.set(uuid, { conversationId, messageIds: [sent.messageId] });
+    }
+  }
+
+  /**
+   * Drops what a finished reply kept about its nudges. Any Claude never read stay "waiting", which the chat shows as
+   * not read.
+   * @param conversationId The conversation.
+   */
+  private forgetNudges(conversationId: number): void {
+    this.nudgers.delete(conversationId);
+    this.unsent.delete(conversationId);
+    for (const [uuid, sent] of this.sentNudges) {
+      if (sent.conversationId === conversationId) {
+        this.sentNudges.delete(uuid);
+      }
+    }
   }
 
   /**
@@ -396,6 +469,15 @@ export class RyanBot {
         store.setSessionId(conversationId, null);
         result = await this.runAgent(turn, rows, null, opening);
       }
+      // Nudges that reached Claude Code after it stopped taking them get a round of their own, in the same session.
+      let late = this.unsent.get(conversationId) ?? [];
+      while (!result.isError && result.sessionId && late.length > 0 && !signal.aborted) {
+        this.unsent.set(conversationId, []);
+        const uuid = randomUUID();
+        this.sentNudges.set(uuid, { conversationId, messageIds: late.map((nudge) => nudge.messageId) });
+        result = await this.runAgent(turn, rows, result.sessionId, opening, { content: late.flatMap((nudge) => nudge.content), uuid });
+        late = this.unsent.get(conversationId) ?? [];
+      }
       if (!turn.scheduled && result.sessionId) {
         store.setSessionId(conversationId, result.sessionId);
       }
@@ -421,15 +503,32 @@ export class RyanBot {
    * @param rows The conversation's messages; the last of yours is what's sent.
    * @param resume The session to carry on, or null.
    * @param opening This run's place on Time Center's MCP server.
+   * @param nudges What to send instead of the latest message (nudges that missed the last round), and its id.
    * @returns How it ended.
    */
-  private async runAgent(turn: Turn, rows: readonly StoredMessage[], resume: string | null, opening: McpOpening): Promise<AgentResult> {
+  private async runAgent(
+    turn: Turn,
+    rows: readonly StoredMessage[],
+    resume: string | null,
+    opening: McpOpening,
+    nudges: { content: ContentBlock[]; uuid: string } | null = null,
+  ): Promise<AgentResult> {
     const { workspace } = this.deps;
     const now = this.deps.now();
+    const id = turn.conversationId;
     try {
       return await this.deps.agent.run({
         system: systemPrompt(now, this.deps.name(), workspace.dir, workspace.todayNotes(now), workspace.context(now)),
-        content: this.messageContent(rows, resume !== null || turn.scheduled),
+        content: nudges?.content ?? this.messageContent(rows, resume !== null || turn.scheduled),
+        uuid: nudges?.uuid,
+        onInbox: (nudge) => {
+          if (nudge) {
+            this.nudgers.set(id, nudge);
+            this.sendNudges(id);
+          } else {
+            this.nudgers.delete(id);
+          }
+        },
         resume,
         cwd: workspace.dir,
         mcpServers: { [SERVER_NAME]: opening.config },
@@ -455,7 +554,8 @@ export class RyanBot {
    * @returns The Messages API blocks.
    */
   private messageContent(rows: readonly StoredMessage[], alone: boolean): ContentBlock[] {
-    const latest = [...rows].reverse().find((row) => row.role === "user" && row.error === null);
+    // A nudge is sent on its own, so the message being answered is the newest one that isn't.
+    const latest = [...rows].reverse().find((row) => row.role === "user" && row.error === null && !row.nudge);
     if (!latest) {
       throw new Error("There's no message to answer.");
     }
@@ -498,6 +598,13 @@ export class RyanBot {
       turn.looseSteps = [];
       store.addMessage(turn.conversationId, "user", content, this.deps.now(), { steps });
       this.deps.onChange(turn.conversationId);
+    } else if (event.type === "considered") {
+      const sent = this.sentNudges.get(event.uuid);
+      if (sent) {
+        this.sentNudges.delete(event.uuid);
+        store.markNudgesRead(sent.messageIds);
+        this.deps.onChange(turn.conversationId);
+      }
     }
   }
 
@@ -886,12 +993,13 @@ export function toTurns(rows: readonly StoredMessage[], approvals: readonly Stor
         scheduled: row.scheduled,
         attachments: attached,
         nextSteps: [],
+        nudge: row.nudge ?? null,
       });
       continue;
     }
     let turn = turns[turns.length - 1];
     if (!turn || turn.role !== "assistant") {
-      turn = { id: row.id, role: "assistant", text: "", at: row.at, steps: [], approvals: [], error: null, scheduled: false, attachments: [], nextSteps: [] };
+      turn = { id: row.id, role: "assistant", text: "", at: row.at, steps: [], approvals: [], error: null, scheduled: false, attachments: [], nextSteps: [], nudge: null };
       turns.push(turn);
     }
     if (row.role === "assistant") {

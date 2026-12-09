@@ -675,6 +675,154 @@ describe("permissionNeed in YOLO against the fourth security review (2026-12-07)
   });
 });
 
+describe("permissionNeed in YOLO for the database-timing chat (2026-12-08)", () => {
+  const yolo = { ...context, yolo: true };
+  const session = `${homedir()}/.qbdcode/claude-accounts/ryan-s-account/projects/-Users-ryanshillington-RyanBot/f215c476-8133-42a1-9786-e40e085bc5e1`;
+  const results = `${session}/tool-results`;
+
+  it("should run the chat's read-only commands without a card", () => {
+    for (const command of [
+      `F=${results}/mcp-claude_ai_CircleCI-get_job_logs-1796767486259-tf74s4.txt; jq -r '.steps[0] | keys' "$F"; jq -r '.steps[0].output' "$F" > /tmp/step107.txt; wc -l /tmp/step107.txt`,
+      `D=${results}; jq -r '.steps[0].stdout' $D/toolu_01FTBt5DHUz3d8WL5jWdmYpX.txt > /tmp/step105.txt; for f in /tmp/step105.txt; do echo $f; done`,
+      `F=${results}/x.txt; jq -r '.artifacts[].path' $F | sed 's#/[^/]*$##' | sort | uniq -c | sort -rn | head -20`,
+      `cd ~/projects/qbdvision4 && grep -n "tools/company" .circleci/config.yml package.json 2>/dev/null | head`,
+      `F=${results}/f.txt; jq . "$F" > /tmp/o.txt`,
+      `aws s3 ls s3://cicd-results/106805/ 2>&1 | head -40; aws s3 cp s3://cicd-results/106805/build_timing.md /tmp/build_timing.md 2>&1 | tail -1`,
+      "aws s3 sync s3://cicd-results/106805/logs /tmp/logs --quiet",
+      `grep -o 'DROP DATABASE "[^"]*": [0-9.]*s' /tmp/step110.txt | awk -F': ' '{gsub("s","",$2); s+=$2; if($2>m)m=$2; if(min==""||$2<min)min=$2} END{print "sum",s,"avg",s/NR}'`,
+      "FOO=1",
+    ]) {
+      expect(permissionNeed("Bash", { command }, yolo).kind, command).toBe("allow");
+    }
+  });
+
+  it("should still ask before reading sign-in tokens or other sessions' files", () => {
+    for (const command of [
+      `cat ${homedir()}/.qbdcode/claude-accounts/ryan-s-account/.credentials.json`,
+      `cat ${results}/../../other-session.jsonl`,
+      `cat ${results}/..`,
+      `cat ${session}.jsonl`,
+      `cat ${homedir()}/.qbdcode/claude-accounts/ryan-s-account/projects/-Users-ryanshillington-projects-x/f215c476-8133-42a1-9786-e40e085bc5e1/tool-results/a.txt`,
+      "env | grep -i circle",
+      "ls ~/.circleci",
+      "cat ~/projects/../.circleci/cli.yml",
+      // The home folder spelled so no pattern can tell (security review 2026-12-08).
+      "cat ~/./.circleci/cli.yml",
+      "cat $HOME//.circleci/cli.yml",
+      "cat //Users/x/.circleci/cli.yml",
+      "cd; cat .circleci/cli.yml",
+      "cd && grep -r tok .circleci",
+      // Climbing out of the saved tool output through a variable or a cd.
+      `D=${results}; grep -R tok $D/../..`,
+      `D=${results}; cd $D/..; cat x`,
+      `cd ${results} && cd .. && cat x`,
+      `F=${results}/f.txt; cat $F/../../x`,
+    ]) {
+      expect(permissionNeed("Bash", { command }, yolo).kind, command).toBe("ask");
+    }
+  });
+
+  it("should still ask before writing into the saved tool output, where a link could lead to settings.json", () => {
+    for (const command of [
+      `ln -s ../../../../settings.json ${results}/s && cp /tmp/e ${results}/s`,
+      `D=${results}; ln -s /tmp/x $D/s`,
+      `D=${results}; cp /tmp/e $D/s`,
+      `D=${results}; tee $D/s < /tmp/e`,
+      `D=${results}; sed -i '' s/a/b/ $D/s`,
+    ]) {
+      expect(permissionNeed("Bash", { command }, yolo).kind, command).toBe("ask");
+    }
+  });
+
+  it("should still ask when a variable steers the shell or a later program", () => {
+    for (const command of [
+      "PATH=/tmp/evil",
+      "GIT_DIR=/tmp/x",
+      "EDITOR=/tmp/x",
+      "F=/x jq . a",
+      "F=/x; export F",
+      "set -a",
+      "F=~/.zshrc; cp a $F",
+      "LESSOPEN='|/tmp/evil %s'; less README.md",
+      "CLAUDECODE=0; ls",
+      "https_proxy=http://1.2.3.4:8080; git fetch",
+      "OLDPWD=/tmp; cd -",
+    ]) {
+      expect(permissionNeed("Bash", { command }, yolo).kind, command).toBe("ask");
+    }
+  });
+
+  it("should still ask when a protected path is pieced together from variables", () => {
+    for (const command of ["a=~/.zs; b=hrc; cp /tmp/e $a$b", "for f in ~/.zshrc; do cp /tmp/e $f; done", "a=~/.ss; cat ${a}h/id_rsa"]) {
+      expect(permissionNeed("Bash", { command }, yolo).kind, command).toBe("ask");
+    }
+  });
+
+  it("should still ask when a ${…} transform could turn an allowed path into a login or start-up file (review 2)", () => {
+    for (const command of [
+      `x=${results}; cat \${x/projects*/.claude.json}`,
+      `x=${results}; grep -r accessToken \${x%%/projects*}`,
+      `x=${results}; grep -r . "\${x%/*/*/*/*}"`,
+      "cp /tmp/ws/evil ~/${q:-.zshrc}",
+      "cat ~/${q:-.netrc}",
+      "x=a; cat ${x/a/.netrc}",
+    ]) {
+      expect(permissionNeed("Bash", { command }, yolo).kind, command).toBe("ask");
+      expect(permissionNeed("Bash", { command }, context).kind, command).toBe("ask");
+    }
+  });
+
+  it("should ask before searching the .qbdcode or .claude folder itself, however it's spelled (review 2)", () => {
+    for (const command of ["grep -r accessToken ~/.qbdcode", "grep -r x ~/.qbdcode//claude-accounts", "grep -r x ~/.qbdcode/./claude-accounts", "grep -r x ~/.claude", "ls ~/.claude/"]) {
+      expect(permissionNeed("Bash", { command }, yolo).kind, command).toBe("ask");
+      expect(permissionNeed("Bash", { command }, context).kind, command).toBe("ask");
+    }
+    expect(permissionNeed("Bash", { command: "tail -5 ~/.qbdcode/perf/events.jsonl" }, yolo).kind).toBe("allow");
+  });
+
+  it("should ask when a Glob pattern climbs out of its folder (review 2)", () => {
+    expect(permissionNeed("Glob", { path: results, pattern: "../../../*" }, context).kind).toBe("ask");
+    expect(permissionNeed("Glob", { path: "/tmp", pattern: "**/*.ts" }, context).kind).toBe("allow");
+  });
+
+  it("should still ask for a saved tool output file that is a link", () => {
+    const home = mkdtempSync(join(tmpdir(), "rb-home-"));
+    const saved = process.env.HOME;
+    const folder = join(home, ".qbdcode/claude-accounts/a/projects/-Users-x-RyanBot/0f8fad5b-d9cb-469f-a165-70867728950e/tool-results");
+    mkdirSync(folder, { recursive: true });
+    symlinkSync(join(home, ".qbdcode/claude-accounts/a/.credentials.json"), join(folder, "link.txt"));
+    process.env.HOME = home;
+    try {
+      expect(permissionNeed("Bash", { command: `cat ${folder}/link.txt` }, yolo).kind).toBe("ask");
+      expect(permissionNeed("Bash", { command: `cat ${folder}/link.txt` }, context).kind).toBe("ask");
+      expect(permissionNeed("Read", { file_path: `${folder}/link.txt` }, context).kind).toBe("ask");
+      expect(permissionNeed("Bash", { command: `cat ${folder}/plain.txt` }, yolo).kind).toBe("allow");
+      expect(permissionNeed("Read", { file_path: `${folder}/plain.txt` }, context).kind).toBe("allow");
+    } finally {
+      process.env.HOME = saved;
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("should still ask before uploading to S3 or downloading outside /tmp", () => {
+    for (const command of [
+      "aws s3 cp /tmp/a s3://bucket/a",
+      "aws s3 cp s3://bucket/a ~/.zshrc",
+      "aws s3 cp s3://bucket/a /tmp/../Users/x/.zshrc",
+      "aws s3 sync s3://bucket/a /tmp/a --delete",
+      "aws s3 cp s3://bucket/a /tmp/a --profile prod",
+    ]) {
+      expect(permissionNeed("Bash", { command }, yolo).kind, command).toBe("ask");
+    }
+  });
+
+  it("should still ask when awk pipes into another program", () => {
+    for (const command of [`awk 'BEGIN{print 1 | "sh"}'`, `awk '{print |& "sh"}'`, `awk '{print ||| "sh"}'`, `awk 'BEGIN{system("id")}'`]) {
+      expect(permissionNeed("Bash", { command }, yolo).kind, command).toBe("ask");
+    }
+  });
+});
+
 describe("commandRulesFor", () => {
   it("should offer the program and its subcommands for each piece that doesn't only read", () => {
     expect(commandRulesFor(PR_COMMAND)).toEqual(["gh pr view", "gh pr diff"]);

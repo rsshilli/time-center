@@ -135,6 +135,13 @@ describe("RyanBot", () => {
     return assistant.listApprovals(conversationId).find((approval) => approval.state === "waiting")!;
   };
 
+  /** Starts a chat with YOLO switched off (chats start in YOLO), for tests of the Allow cards. */
+  const carefulChat = () => {
+    const id = assistant.createConversation("Careful", NOW);
+    assistant.setYolo(id, false);
+    return id;
+  };
+
   beforeEach(() => {
     store = new Store(":memory:");
     assistant = new AssistantStore(store.db);
@@ -156,7 +163,6 @@ describe("RyanBot", () => {
     botName = "Jeeves";
     scripts.push(say("Hello."));
     const sent = bot.send(null, "Who are you?");
-    expect(() => bot.send(sent.conversationId, "Again")).toThrow("Jeeves is still answering in this chat.");
     await sent.done;
     expect(requests[0].system).toContain("You are Jeeves, Ryan Shillington's assistant");
     expect(requests[0].system).toContain("Be kind.");
@@ -310,7 +316,7 @@ describe("RyanBot", () => {
 
   it("should send a scheduled run only its own message, in a fresh session, and refuse its changes", async () => {
     scripts.push(say("Day one summary."));
-    const first = bot.send(null, "Sum up my day", { scheduled: true });
+    const first = bot.send(carefulChat(), "Sum up my day", { scheduled: true });
     await first.done;
     scripts.push(useTool("Bash", { command: "rm -rf ~/x" }, "I'd delete ~/x; ask me to."));
     await bot.send(first.conversationId, "Sum up my day", { scheduled: true }).done;
@@ -336,18 +342,90 @@ describe("RyanBot", () => {
     expect(assistant.listTasks()).toMatchObject([{ title: "Daily", prompt: "Sum up", nextRunAt: new Date(2026, 11, 1, 17).getTime() }]);
   });
 
-  it("should refuse a second message while a reply is being written, and refuse an empty one", async () => {
+  it("should refuse deleting a chat or a scheduled message while a reply is being written, and refuse an empty one", async () => {
     scripts.push(say("One moment."));
     const sent = bot.send(null, "First");
-    expect(() => bot.send(sent.conversationId, "Second")).toThrow(/still answering/);
+    expect(() => bot.send(sent.conversationId, "Run the task", { scheduled: true })).toThrow(/still answering/);
     expect(() => bot.delete(sent.conversationId)).toThrow(/Wait/);
     await sent.done;
     expect(() => bot.send(sent.conversationId, "  ")).toThrow(/Write a message/);
   });
 
+  it("should take a message sent mid-reply as a nudge, show it waiting, and mark it read once Claude reads it", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const inbox: Array<{ content: unknown; uuid: string }> = [];
+    scripts.push(async (request) => {
+      request.onInbox?.((content, uuid) => {
+        inbox.push({ content, uuid });
+        return true;
+      });
+      await gate;
+      request.onEvent({ type: "considered", uuid: inbox[0].uuid });
+      request.onInbox?.(null);
+      return { text: "Both done." };
+    });
+    const sent = bot.send(null, "First");
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+
+    const nudged = bot.send(sent.conversationId, "  Also this  ");
+
+    expect(nudged.done).toBe(sent.done);
+    expect(inbox).toEqual([{ content: [{ type: "text", text: "Also this" }], uuid: expect.any(String) }]);
+    const waiting = bot.thread(sent.conversationId)!.turns.find((turn) => turn.text === "Also this");
+    expect(waiting).toMatchObject({ role: "user", nudge: "waiting" });
+    release();
+    await sent.done;
+    const read = bot.thread(sent.conversationId)!.turns.find((turn) => turn.text === "Also this");
+    expect(read?.nudge).toBe("read");
+    expect(bot.thread(sent.conversationId)!.turns.find((turn) => turn.text === "First")?.nudge).toBeNull();
+    expect(requests).toHaveLength(1);
+  });
+
+  it("should give a nudge that missed the reply a round of its own in the same session", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    scripts.push(async () => {
+      await gate;
+      return { text: "First answer.", sessionId: "s7" };
+    });
+    scripts.push(async (request) => {
+      request.onEvent({ type: "considered", uuid: request.uuid! });
+      return { text: "Nudge answered.", sessionId: "s7" };
+    });
+    const sent = bot.send(null, "First");
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    bot.send(sent.conversationId, "Late thought");
+    release();
+
+    await expect(sent.done).resolves.toMatchObject({ text: "Nudge answered.", error: null });
+    expect(requests).toHaveLength(2);
+    expect(requests[1].resume).toBe("s7");
+    expect(requests[1].content).toEqual([{ type: "text", text: "Late thought" }]);
+    expect(bot.thread(sent.conversationId)!.turns.find((turn) => turn.text === "Late thought")?.nudge).toBe("read");
+  });
+
+  it("should leave a nudge unread when the reply is stopped before Claude reads it", async () => {
+    scripts.push(
+      (request) =>
+        new Promise((_resolve, reject) => {
+          request.onInbox?.(() => true);
+          request.signal.addEventListener("abort", () => reject(new Error("Stopped.")));
+        }),
+    );
+    const sent = bot.send(null, "First");
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    bot.send(sent.conversationId, "Never mind");
+    bot.stop(sent.conversationId);
+    await sent.done;
+
+    expect(bot.thread(sent.conversationId)!.turns.find((turn) => turn.text === "Never mind")?.nudge).toBe("waiting");
+    expect(requests).toHaveLength(1);
+  });
+
   it("should show an Allow card for a command, run it once allowed, and show what ran", async () => {
     scripts.push(useTool("Bash", { command: "brew uninstall --cask jetbrains-toolbox", description: "Uninstall Toolbox" }, "Uninstalled."));
-    const sent = bot.send(null, "Uninstall JetBrains Toolbox");
+    const sent = bot.send(carefulChat(), "Uninstall JetBrains Toolbox");
     const card = await cardIn(sent.conversationId);
     expect(card).toMatchObject({ kind: "permission", title: "Run a command: Uninstall Toolbox", text: "brew uninstall --cask jetbrains-toolbox" });
     expect(bot.thread(sent.conversationId)!.turns[1].approvals[0]).toMatchObject({ kind: "permission", state: "waiting" });
@@ -364,7 +442,7 @@ describe("RyanBot", () => {
 
   it("should tell Claude no when you deny a card, and mark the step not allowed", async () => {
     scripts.push(useTool("Write", { file_path: "/Users/test/Desktop/x.txt", content: "hi" }, "OK, I won't."));
-    const sent = bot.send(null, "Write a file on my Desktop");
+    const sent = bot.send(carefulChat(), "Write a file on my Desktop");
     const card = await cardIn(sent.conversationId);
     expect(card.title).toBe("Write /Users/test/Desktop/x.txt");
 
@@ -394,7 +472,7 @@ describe("RyanBot", () => {
 
   it("should not offer or honour Always allow for a command, so the next command asks again", async () => {
     scripts.push(useTool("Bash", { command: "touch a" }, "Made a.", "t1"));
-    const sent = bot.send(null, "Make a");
+    const sent = bot.send(carefulChat(), "Make a");
     const card = await cardIn(sent.conversationId);
     expect(bot.thread(sent.conversationId)!.turns[1].approvals[0].canAlways).toBe(false);
     await bot.approve(card.id, null, true);
@@ -413,7 +491,7 @@ describe("RyanBot", () => {
     const kept = new AlwaysCommands(store);
     bot = makeBot({ alwaysCommands: kept });
     scripts.push(useTool("Bash", { command: "gh pr view 6500 --comments 2>&1 | tail -40" }, "Read it.", "t1"));
-    const sent = bot.send(null, "Read PR 6500");
+    const sent = bot.send(carefulChat(), "Read PR 6500");
     const card = await cardIn(sent.conversationId);
     expect(bot.thread(sent.conversationId)!.turns[1].approvals[0]).toMatchObject({ canAlways: true, alwaysRules: ["gh pr view"] });
 
@@ -423,10 +501,10 @@ describe("RyanBot", () => {
     expect(kept.list()).toEqual(["gh pr view"]);
     expect(assistant.listApprovals(sent.conversationId)[0].result).toBe('Allowed. "gh pr view" will always be allowed from now on (remove in Settings → RyanBot).');
     scripts.push(useTool("Bash", { command: "gh pr view 7000" }, "Read that too.", "t2"));
-    const other = await bot.send(null, "Read PR 7000").done;
+    const other = await bot.send(carefulChat(), "Read PR 7000").done;
     expect(other.waiting).toBe(0);
     scripts.push(useTool("Bash", { command: "gh pr merge 7000" }, "Merged.", "t3"));
-    const merge = bot.send(null, "Merge PR 7000");
+    const merge = bot.send(carefulChat(), "Merge PR 7000");
     const mergeCard = await cardIn(merge.conversationId);
     expect(mergeCard.text).toBe("gh pr merge 7000");
     bot.decline(mergeCard.id);
@@ -447,8 +525,6 @@ describe("RyanBot", () => {
     const first = bot.send(null, "Hi");
     await first.done;
     const conversationId = first.conversationId;
-    expect(bot.thread(conversationId)!.conversation.yolo).toBe(false);
-    bot.setYolo(conversationId, true);
     expect(bot.thread(conversationId)!.conversation.yolo).toBe(true);
 
     scripts.push(useTool("Bash", { command: "npm install && npm test" }, "Tests pass.", "t1"));
@@ -470,9 +546,9 @@ describe("RyanBot", () => {
     const task = assistant.listTasks()[0];
     const runs = assistant.createConversation("Tidy", NOW, task.id);
 
-    expect(assistant.yoloFor(runs)).toBe(false);
-    bot.setYolo(sent.conversationId, true);
     expect(assistant.yoloFor(runs)).toBe(true);
+    bot.setYolo(sent.conversationId, false);
+    expect(assistant.yoloFor(runs)).toBe(false);
   });
 
   it("should let reads and writes in its own folder through without a card", async () => {
@@ -492,7 +568,7 @@ describe("RyanBot", () => {
       await new Promise((_resolve, reject) => request.signal.addEventListener("abort", () => reject(new Error("killed"))));
       return asked.then(() => ({}));
     });
-    const sent = bot.send(null, "Make x");
+    const sent = bot.send(carefulChat(), "Make x");
     const card = await cardIn(sent.conversationId);
 
     bot.stop(sent.conversationId);
@@ -505,7 +581,7 @@ describe("RyanBot", () => {
   it("should turn a card down when nobody answers in time", async () => {
     bot = makeBot({ permissionWaitMs: 5 });
     scripts.push(useTool("Bash", { command: "touch y" }, "Nobody answered."));
-    const sent = bot.send(null, "Make y");
+    const sent = bot.send(carefulChat(), "Make y");
     await sent.done;
     expect(assistant.listApprovals(sent.conversationId)[0]).toMatchObject({ state: "failed", result: "Nobody answered in time, so it wasn't done." });
   });

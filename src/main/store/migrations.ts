@@ -374,4 +374,9 @@ export const MIGRATIONS: readonly string[] = [
   -- Pinned chats stay at the top of RyanBot's list, and are always shown however many other chats there are.
   ALTER TABLE assistant_conversations ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
   `,
+  `
+  -- A message you sent while RyanBot was still answering (a nudge): 'waiting' until Claude reads it, then 'read'.
+  -- NULL for every other message.
+  ALTER TABLE assistant_messages ADD COLUMN nudge TEXT;
+  `,
 ];

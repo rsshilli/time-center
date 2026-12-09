@@ -94,4 +94,63 @@ describe.skipIf(process.env.RYANBOT_LIVE !== "1")("RyanBot live", () => {
       rmSync(probe, { force: true });
     }
   }, 600_000);
+
+  it("should read a nudge sent mid-reply, mark it read, and answer it in the same reply", async () => {
+    const store = new Store(":memory:");
+    const assistant = new AssistantStore(store.db);
+    const dir = mkdtempSync(join(homedir(), ".ryanbot-live-"));
+    const opus = new ClaudeCode("opus");
+    const mcp = new McpServer(TOOLS.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.input_schema })));
+    const answered = new Set<number>();
+    let bot: RyanBot;
+    bot = new RyanBot({
+      store: assistant,
+      agent: new ClaudeAgent(macAgentDeps(() => opus.launch(), () => opus.forgetLogin())),
+      mcp,
+      workspace: new Workspace(dir),
+      tools: {
+        todos: new TodoStore(store.db),
+        tasks: assistant,
+        workLog: async () => "<work_log/>",
+        askCalls: async () => {
+          throw new Error("not used");
+        },
+        meetings: () => [],
+        sprintTickets: async () => ({ tickets: [], sprints: [], problem: null }),
+        ticketMoves: async () => [],
+        findChat: async () => [],
+        chatUnavailable: () => "not in the test",
+        readChat: async () => "not in the test",
+        now: () => Date.now(),
+      },
+      attachments: { read: () => Buffer.alloc(0), remove: () => {} },
+      carryOut: async () => ({ result: "", url: null }),
+      onChange: (conversationId) => {
+        for (const card of assistant.listApprovals(conversationId)) {
+          if (card.kind === "permission" && card.state === "waiting" && !answered.has(card.id)) {
+            answered.add(card.id);
+            setTimeout(() => void bot.approve(card.id, null), 50);
+          }
+        }
+      },
+      name: () => "RyanBot",
+      now: () => Date.now(),
+    });
+    try {
+      const first = bot.send(null, "Run `sleep 8` with the Bash tool, then tell me today's date in one line.");
+      await new Promise((resolve) => setTimeout(resolve, 4_000));
+      bot.send(first.conversationId, "Also: what is 17 + 25? Answer that too.");
+      const nudge = () => bot.thread(first.conversationId)!.turns.find((turn) => turn.text.startsWith("Also: what is 17"));
+      expect(nudge()?.nudge).toBe("waiting");
+      const reply = await first.done;
+      console.log("NUDGE REPLY:", reply);
+      expect(reply.error).toBeNull();
+      expect(nudge()?.nudge).toBe("read");
+      expect(reply.text).toContain("42");
+    } finally {
+      mcp.close();
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 600_000);
 });

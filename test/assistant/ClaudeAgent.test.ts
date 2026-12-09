@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import { type AgentEvent, type AgentRequest, ClaudeAgent, agentArgs, agentEnv, localServers, parseLine } from "../../src/main/assistant/ClaudeAgent";
+import { type AgentEvent, type AgentRequest, ClaudeAgent, type Nudge, agentArgs, agentEnv, localServers, parseLine } from "../../src/main/assistant/ClaudeAgent";
 
 /** A fake claude process: lines written to stdout as the test says, stdin captured. */
 function fakeChild() {
@@ -73,12 +73,72 @@ describe("ClaudeAgent", () => {
     await expect(running).resolves.toEqual({ sessionId: "s9", isError: false, text: "Done.", costUsd: 0.2 });
     expect(events.map((event) => event.type)).toEqual(["init", "assistant", "tool_results"]);
     expect(events[1]).toEqual({ type: "assistant", content: [{ type: "text", text: "Looking." }, { type: "tool_use", id: "t1", name: "Bash", input: {} }] });
-    expect(JSON.parse(fake.input())).toEqual({ type: "user", message: { role: "user", content: [{ type: "text", text: "Hi" }] } });
+    expect(JSON.parse(fake.input())).toMatchObject({ type: "user", message: { role: "user", content: [{ type: "text", text: "Hi" }] } });
+    expect(JSON.parse(fake.input()).uuid).toMatch(/^[0-9a-f-]{36}$/);
+    expect(fake.child.stdin.writableEnded).toBe(true);
     const [program, , options] = spawn.mock.calls[0] as unknown as [string, string[], { env: Record<string, string>; cwd: string }];
     expect(program).toBe("/bin/claude");
     expect(options.cwd).toBe("/Users/test/RyanBot");
     expect(options.env.CLAUDE_CONFIG_DIR).toBe("/Users/test/.claude");
     expect(options.env.PATH.endsWith(":/node/bin")).toBe(true);
+  });
+
+  it("should take nudges while it works, report each one read, and keep going until no nudge is unread", async () => {
+    const fake = fakeChild();
+    const agent = new ClaudeAgent({
+      launch: async () => ({ binary: "/bin/claude", folder: "/f" }),
+      forgetLogin: vi.fn(),
+      spawn: () => fake.child as unknown as ChildProcessWithoutNullStreams,
+      nodeBin: () => null,
+    });
+    const events: AgentEvent[] = [];
+    const inbox: Array<Nudge | null> = [];
+    const running = agent.run(request({ uuid: "first", onEvent: (event) => events.push(event), onInbox: (nudge) => inbox.push(nudge) }));
+    await vi.waitFor(() => expect(inbox).toHaveLength(1));
+    expect(inbox[0]?.([{ type: "text", text: "Also this" }], "n1")).toBe(true);
+    fake.print(
+      { type: "user", isReplay: true, uuid: "first", message: { content: [{ type: "text", text: "Hi" }] } },
+      { type: "result", subtype: "success", is_error: false, result: "First answer.", session_id: "s1" },
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    // The nudge isn't read yet, so the run stays open for it.
+    expect(fake.child.stdin.writableEnded).toBe(false);
+    expect(inbox).toHaveLength(1);
+    fake.print(
+      { type: "user", isReplay: true, uuid: "n1", message: { content: [{ type: "text", text: "Also this" }] } },
+      { type: "result", subtype: "success", is_error: false, result: "Both answered.", session_id: "s1" },
+    );
+    await vi.waitFor(() => expect(inbox).toHaveLength(2));
+    expect(inbox[1]).toBeNull();
+    expect(fake.child.stdin.writableEnded).toBe(true);
+    expect(inbox[0]?.([{ type: "text", text: "Too late" }], "n2")).toBe(false);
+    fake.exit();
+
+    await expect(running).resolves.toMatchObject({ text: "Both answered.", sessionId: "s1" });
+    expect(events).toEqual([
+      { type: "considered", uuid: "first" },
+      { type: "considered", uuid: "n1" },
+    ]);
+    const lines = fake.input().trim().split("\n").map((line) => JSON.parse(line) as { uuid: string });
+    expect(lines.map((line) => line.uuid)).toEqual(["first", "n1"]);
+  });
+
+  it("should stop taking nudges once Claude Code has quit", async () => {
+    const fake = fakeChild();
+    const agent = new ClaudeAgent({
+      launch: async () => ({ binary: "/bin/claude", folder: "/f" }),
+      forgetLogin: vi.fn(),
+      spawn: () => fake.child as unknown as ChildProcessWithoutNullStreams,
+      nodeBin: () => null,
+    });
+    const inbox: Array<Nudge | null> = [];
+    const running = agent.run(request({ onInbox: (nudge) => inbox.push(nudge) }));
+    await vi.waitFor(() => expect(inbox).toHaveLength(1));
+    fake.exit(1);
+
+    await expect(running).rejects.toThrow("ended without answering");
+    expect(inbox[1]).toBeNull();
+    expect(inbox[0]?.([{ type: "text", text: "Hello?" }], "n1")).toBe(false);
   });
 
   it("should kill Claude Code on Stop and say it stopped", async () => {
@@ -238,5 +298,10 @@ describe("parseLine", () => {
     expect(parseLine("not json")).toBeNull();
     expect(parseLine(JSON.stringify({ type: "assistant", parent_tool_use_id: "t1", message: { content: [{ type: "text", text: "inner" }] } }))).toBeNull();
     expect(parseLine(JSON.stringify({ type: "result", subtype: "error_max_turns", is_error: false }))).toMatchObject({ result: { isError: true, text: "error_max_turns" } });
+  });
+
+  it("should read a replayed message as considered, and a tool result as tool_results", () => {
+    expect(parseLine(JSON.stringify({ type: "user", isReplay: true, uuid: "n1", message: { content: [{ type: "text", text: "Also" }] } }))).toEqual({ type: "considered", uuid: "n1" });
+    expect(parseLine(JSON.stringify({ type: "user", uuid: "x", message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] } }))).toMatchObject({ type: "tool_results" });
   });
 });

@@ -2639,6 +2639,31 @@ button.sprint-status.doing {
   overflow-wrap: anywhere;
 }
 
+.ryanbot-turn.user.nudge {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+}
+
+.ryanbot-nudge {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ryanbot-nudge.waiting {
+  animation: ryanbot-nudge-pulse 1.6s ease-in-out infinite;
+}
+
+.ryanbot-nudge.read {
+  color: var(--ok);
+}
+
+@keyframes ryanbot-nudge-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
 .ryanbot-scheduled {
   font-size: 11px;
   opacity: 0.85;

@@ -1,4 +1,5 @@
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,7 +26,12 @@ export type AgentEvent =
   /** Something Claude said or a tool it called, as Messages API blocks (text and tool_use). */
   | { type: "assistant"; content: ContentBlock[] }
   /** The results of tools it called, as tool_result blocks. */
-  | { type: "tool_results"; content: ContentBlock[] };
+  | { type: "tool_results"; content: ContentBlock[] }
+  /** Claude has read one of the messages sent in (the first one or a nudge), named by the id it was sent with. */
+  | { type: "considered"; uuid: string };
+
+/** Sends one more message into a running reply; false once the run no longer takes any. */
+export type Nudge = (content: ContentBlock[], uuid: string) => boolean;
 
 /** One reply to write. */
 export interface AgentRequest {
@@ -45,6 +51,10 @@ export interface AgentRequest {
   disallowedTools: string[];
   signal: AbortSignal;
   onEvent(event: AgentEvent): void;
+  /** The id the message is sent with, which comes back in a considered event; a random one when left out. */
+  uuid?: string;
+  /** Given a way to nudge once the message is sent, and null once the run takes no more (it has finished). */
+  onInbox?(nudge: Nudge | null): void;
 }
 
 /** How a reply ended. */
@@ -140,6 +150,8 @@ export function agentArgs(request: AgentRequest, mcpConfigPath: string): string[
     "--verbose",
     "--input-format",
     "stream-json",
+    // Each message sent in comes back once Claude has read it, which is how a nudge shows as read.
+    "--replay-user-messages",
     // No settings files: no hooks, plugins or project instructions; the claude.ai connectors still load.
     "--setting-sources",
     "",
@@ -191,8 +203,10 @@ export function agentEnv(base: Record<string, string>, nodeBin: string | null): 
 }
 
 /**
- * Sends the message in, reads the events out, and settles when Claude Code ends. Once the result is in, Claude Code
- * gets a few seconds to quit before it's stopped, and the result still counts.
+ * Sends the message in, reads the events out, and settles when Claude Code ends. Its input stays open while it works,
+ * so nudges can be sent in: one sent mid-reply is read after the current step, and one that arrives as it finishes
+ * starts another round in the same run. The input is closed at a result with no nudge left unread; Claude Code then
+ * gets a few seconds to quit before it's stopped, and the last result counts.
  * @param child The running claude.
  * @param request The message, the stop signal and where events go.
  * @returns The result.
@@ -206,7 +220,26 @@ function collect(child: ChildProcessWithoutNullStreams, request: AgentRequest): 
     let failure: Error | null = null;
     let timedOut = false;
     let afterResult: NodeJS.Timeout | null = null;
+    let open = true;
+    /** Nudges sent in that Claude hasn't read yet. */
+    const unread = new Set<string>();
     const stop = () => child.kill("SIGTERM");
+    const close = () => {
+      if (!open) {
+        return;
+      }
+      open = false;
+      request.onInbox?.(null);
+      child.stdin.end();
+    };
+    const nudge: Nudge = (content, uuid) => {
+      if (!open || child.stdin.destroyed) {
+        return false;
+      }
+      unread.add(uuid);
+      child.stdin.write(userLine(content, uuid));
+      return true;
+    };
     const timer = setTimeout(() => {
       timedOut = true;
       stop();
@@ -222,8 +255,14 @@ function collect(child: ChildProcessWithoutNullStreams, request: AgentRequest): 
       }
       if (event.type === "result") {
         result = { ...event.result, sessionId: event.result.sessionId ?? sessionId };
-        afterResult ??= setTimeout(stop, AFTER_RESULT_MS);
+        if (unread.size === 0) {
+          close();
+          afterResult ??= setTimeout(stop, AFTER_RESULT_MS);
+        }
         return;
+      }
+      if (event.type === "considered") {
+        unread.delete(event.uuid);
       }
       if (event.type === "init") {
         sessionId = event.sessionId;
@@ -246,6 +285,10 @@ function collect(child: ChildProcessWithoutNullStreams, request: AgentRequest): 
     });
     child.on("close", (code) => {
       clearTimeout(timer);
+      if (open) {
+        open = false;
+        request.onInbox?.(null);
+      }
       if (afterResult) {
         clearTimeout(afterResult);
       }
@@ -266,8 +309,19 @@ function collect(child: ChildProcessWithoutNullStreams, request: AgentRequest): 
     child.stdin.on("error", () => {
       // Claude Code quit before reading the message; close tells why.
     });
-    child.stdin.end(`${JSON.stringify({ type: "user", message: { role: "user", content: request.content } })}\n`);
+    child.stdin.write(userLine(request.content, request.uuid ?? randomUUID()));
+    request.onInbox?.(nudge);
   });
+}
+
+/**
+ * One message as Claude Code's streamed input reads it.
+ * @param content The Messages API blocks.
+ * @param uuid The id it comes back with once read.
+ * @returns The line, newline included.
+ */
+export function userLine(content: ContentBlock[], uuid: string): string {
+  return `${JSON.stringify({ type: "user", uuid, session_id: "", parent_tool_use_id: null, message: { role: "user", content } })}\n`;
 }
 
 /**
@@ -296,6 +350,9 @@ export function parseLine(line: string): AgentEvent | { type: "result"; result: 
       (block) => (block.type === "text" && String(block.text ?? "").trim() !== "") || (block.type === "tool_use" && typeof block.id === "string"),
     );
     return content.length > 0 ? { type: "assistant", content } : null;
+  }
+  if (event.type === "user" && event.isReplay === true) {
+    return typeof event.uuid === "string" ? { type: "considered", uuid: event.uuid } : null;
   }
   if (event.type === "user") {
     const content = blocks.filter((block) => block.type === "tool_result" && typeof block.tool_use_id === "string");

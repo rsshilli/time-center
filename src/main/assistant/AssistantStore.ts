@@ -5,6 +5,7 @@ import type {
   AssistantApproval,
   AssistantConversation,
   AssistantTask,
+  NudgeState,
   TaskSchedule,
 } from "../../shared/assistant";
 
@@ -35,6 +36,8 @@ export interface StoredMessage {
   steps: StoredStep[];
   error: string | null;
   scheduled: boolean;
+  /** For a message you sent while a reply was being written: whether Claude has read it yet. */
+  nudge?: NudgeState | null;
 }
 
 /** One Messages API content block (text, tool_use or tool_result), kept as the API gave it. */
@@ -57,7 +60,8 @@ export class AssistantStore {
   constructor(private readonly db: DatabaseSync) {}
 
   /**
-   * Starts a conversation.
+   * Starts a conversation. A chat starts in YOLO (Ryan switches it off where he doesn't want it); a recurring task's
+   * conversation ignores its own switch and follows the chat that set the task up (see yoloFor).
    * @param title Its title.
    * @param now When.
    * @param taskId The recurring task it belongs to, or null.
@@ -66,8 +70,8 @@ export class AssistantStore {
   createConversation(title: string, now: number, taskId: number | null = null): number {
     const at = iso(now);
     const result = this.db
-      .prepare("INSERT INTO assistant_conversations (title, created_at, updated_at, task_id) VALUES (?, ?, ?, ?)")
-      .run(title, at, at, taskId);
+      .prepare("INSERT INTO assistant_conversations (title, created_at, updated_at, task_id, yolo) VALUES (?, ?, ?, ?, ?)")
+      .run(title, at, at, taskId, taskId === null ? 1 : 0);
     return Number(result.lastInsertRowid);
   }
 
@@ -191,11 +195,11 @@ export class AssistantStore {
     role: "user" | "assistant",
     content: ContentBlock[],
     now: number,
-    extra: { steps?: StoredStep[]; error?: string | null; scheduled?: boolean } = {},
+    extra: { steps?: StoredStep[]; error?: string | null; scheduled?: boolean; nudge?: NudgeState | null } = {},
   ): number {
     const result = this.db
       .prepare(
-        "INSERT INTO assistant_messages (conversation_id, role, content, at, steps, error, scheduled) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO assistant_messages (conversation_id, role, content, at, steps, error, scheduled, nudge) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         conversationId,
@@ -205,9 +209,21 @@ export class AssistantStore {
         JSON.stringify(extra.steps ?? []),
         extra.error ?? null,
         extra.scheduled ? 1 : 0,
+        extra.nudge ?? null,
       );
     this.db.prepare("UPDATE assistant_conversations SET updated_at = ? WHERE id = ?").run(iso(now), conversationId);
     return Number(result.lastInsertRowid);
+  }
+
+  /**
+   * Marks nudges as read by Claude.
+   * @param ids The messages.
+   */
+  markNudgesRead(ids: readonly number[]): void {
+    const update = this.db.prepare("UPDATE assistant_messages SET nudge = 'read' WHERE id = ? AND nudge IS NOT NULL");
+    for (const id of ids) {
+      update.run(id);
+    }
   }
 
   /**
@@ -502,6 +518,7 @@ function toMessage(row: Record<string, unknown>): StoredMessage {
     steps: JSON.parse(String(row.steps)) as StoredStep[],
     error: row.error === null ? null : String(row.error),
     scheduled: Number(row.scheduled) === 1,
+    nudge: row.nudge === "waiting" || row.nudge === "read" ? row.nudge : null,
   };
 }
 

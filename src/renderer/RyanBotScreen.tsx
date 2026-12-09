@@ -260,6 +260,7 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
         <Composer
           key={conversationId ?? "new"}
           busy={(thread?.busy ?? false) || starting}
+          canNudge={(thread?.busy ?? false) && !starting && conversationId !== null}
           disabled={missing}
           onSend={send}
           dropInto={dropInto}
@@ -336,7 +337,7 @@ function Conversation({ thread, onError, onPick }: { thread: AssistantThread; on
   return (
     <div className="ryanbot-thread">
       {thread.turns.map((turn, at) => (
-        <Turn key={turn.id} turn={turn} working={thread.busy && at === thread.turns.length - 1} onError={onError} />
+        <Turn key={turn.id} turn={turn} working={thread.busy && at === thread.turns.length - 1} busy={thread.busy} onError={onError} />
       ))}
       {offered.length > 0 && (
         <div className="ryanbot-next-steps" aria-label="Next steps">
@@ -366,17 +367,19 @@ function Conversation({ thread, onError, onPick }: { thread: AssistantThread; on
  * One turn: your message on the right, or RyanBot's reply with what it did and its cards.
  * @param props.turn The turn.
  * @param props.working Whether RyanBot is still writing it.
+ * @param props.busy Whether RyanBot is still answering in this chat, so a nudge not read yet may still be.
  * @param props.onError Shows a problem.
  */
-function Turn({ turn, working, onError }: { turn: AssistantTurn; working: boolean; onError: (message: string | null) => void }) {
+function Turn({ turn, working, busy, onError }: { turn: AssistantTurn; working: boolean; busy: boolean; onError: (message: string | null) => void }) {
   if (turn.role === "user") {
     return (
-      <div className="ryanbot-turn user">
+      <div className={`ryanbot-turn user${turn.nudge ? " nudge" : ""}`}>
         <div className="ryanbot-bubble">
           {turn.scheduled && <div className="ryanbot-scheduled">⏰ Scheduled task</div>}
           <SentAttachments attachments={turn.attachments} onError={onError} />
           {turn.text}
         </div>
+        {turn.nudge && <NudgeState state={turn.nudge} busy={busy} />}
       </div>
     );
   }
@@ -423,6 +426,26 @@ function Turn({ turn, working, onError }: { turn: AssistantTurn; working: boolea
       </div>
     </div>
   );
+}
+
+/**
+ * Under a message sent while RyanBot worked: whether it has read it yet.
+ * @param props.state Waiting or read.
+ * @param props.busy Whether RyanBot is still working, so a waiting nudge may still be read.
+ */
+function NudgeState({ state, busy }: { state: "waiting" | "read"; busy: boolean }) {
+  const name = useBotName();
+  if (state === "read") {
+    return <div className="ryanbot-nudge read">✓ {name} read this</div>;
+  }
+  if (busy) {
+    return (
+      <div className="ryanbot-nudge waiting" role="status">
+        ⏳ Waiting for {name} to read this…
+      </div>
+    );
+  }
+  return <div className="ryanbot-nudge unread">Not read: {name} stopped first. Send it again if it still matters.</div>;
 }
 
 /** Three dots while the assistant works. */
@@ -745,7 +768,9 @@ function ChatList({
 /**
  * The message box: Enter sends, Shift+Enter starts a new line, and the mic types what you say. Pictures and files
  * come in by pasting, dropping them on the chat, or the 📎 button, and wait above the box until sent.
+ * While RyanBot answers, what you send is a nudge: it reads it between steps.
  * @param props.busy Whether RyanBot is still answering here.
+ * @param props.canNudge Whether a message sent now would reach the reply being written (false while a new chat starts).
  * @param props.disabled Whether the box is off (the chat was deleted).
  * @param props.onSend Sends a message with its files.
  * @param props.dropInto Set here, so files dropped anywhere on the chat land in this box.
@@ -754,6 +779,7 @@ function ChatList({
  */
 function Composer({
   busy,
+  canNudge,
   disabled,
   onSend,
   dropInto,
@@ -761,6 +787,7 @@ function Composer({
   onError,
 }: {
   busy: boolean;
+  canNudge: boolean;
   disabled: boolean;
   onSend: (text: string, files: NewAttachment[]) => Promise<void>;
   dropInto: { current: ((files: File[]) => void) | null };
@@ -775,7 +802,7 @@ function Composer({
   const current = useRef<DraftFile[]>([]);
   const box = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const blocked = busy || sending || disabled;
+  const blocked = (busy && !canNudge) || sending || disabled;
   const empty = text.trim() === "" && files.length === 0;
 
   /**
@@ -897,7 +924,13 @@ function Composer({
         value={text}
         maxLength={MAX_ASSISTANT_MESSAGE_CHARS}
         rows={Math.min(8, Math.max(1, text.split("\n").length))}
-        placeholder={busy ? `${name} is answering…` : `Ask ${name} to do something, or ask about your time, calls and TODOs`}
+        placeholder={
+          canNudge
+            ? `${name} is working… type to nudge (read between steps)`
+            : busy
+              ? `${name} is answering…`
+              : `Ask ${name} to do something, or ask about your time, calls and TODOs`
+        }
         disabled={disabled}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={onKeyDown}
@@ -905,12 +938,19 @@ function Composer({
         aria-label={`Message ${name}`}
       />
       <DictationButton disabled={disabled} onError={onError} target={box} />
-      {busy && onStop ? (
+      {busy && onStop && (empty || !canNudge) ? (
         <button type="button" className="ryanbot-send" onClick={onStop} aria-label="Stop" title={`Stop ${name}`}>
           ■
         </button>
       ) : (
-        <button type="button" className="ryanbot-send" disabled={blocked || empty} onClick={() => void submit()} aria-label="Send">
+        <button
+          type="button"
+          className="ryanbot-send"
+          disabled={blocked || empty}
+          onClick={() => void submit()}
+          aria-label={canNudge ? "Send nudge" : "Send"}
+          title={canNudge ? `Send to ${name} while it works` : undefined}
+        >
           ↑
         </button>
       )}

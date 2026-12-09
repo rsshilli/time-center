@@ -79,7 +79,20 @@ describe("AssistantStore", () => {
       steps,
       error: "Bedrock said: no",
       scheduled: true,
+      nudge: null,
     });
+  });
+
+  it("should keep a nudge waiting until it's marked read, and never make an ordinary message a nudge", () => {
+    const id = assistant.createConversation("Chat", NOW);
+    const plain = assistant.addMessage(id, "user", [{ type: "text", text: "Hi" }], NOW);
+    const nudge = assistant.addMessage(id, "user", [{ type: "text", text: "Also" }], NOW, { nudge: "waiting" });
+    expect(assistant.getMessage(nudge)?.nudge).toBe("waiting");
+
+    assistant.markNudgesRead([plain, nudge]);
+
+    expect(assistant.getMessage(nudge)?.nudge).toBe("read");
+    expect(assistant.getMessage(plain)?.nudge).toBeNull();
   });
 
   it("should delete a conversation with its messages and approvals, and unhook its task", () => {
@@ -155,18 +168,26 @@ describe("AssistantStore", () => {
     expect(assistant.getConversation(linked)?.taskId).toBeNull();
   });
 
-  it("should start a chat careful and keep YOLO once it's switched on", () => {
+  it("should start a chat in YOLO and keep it careful once it's switched off", () => {
     const id = assistant.createConversation("Chat", NOW);
-    expect(assistant.getConversation(id)?.yolo).toBe(false);
-    expect(assistant.yoloFor(id)).toBe(false);
-
-    assistant.setYolo(id, true);
     expect(assistant.getConversation(id)?.yolo).toBe(true);
     expect(assistant.yoloFor(id)).toBe(true);
+
+    assistant.setYolo(id, false);
+    expect(assistant.getConversation(id)?.yolo).toBe(false);
+    expect(assistant.yoloFor(id)).toBe(false);
+  });
+
+  it("should start a task's own conversation with its switch off, so only the chat that set it up decides", () => {
+    const taskId = assistant.addTask({ title: "Daily", prompt: "Sum up", schedule: DAILY }, NOW, NOW);
+    const runs = assistant.createConversation("Daily", NOW, taskId);
+    expect(assistant.getConversation(runs)?.yolo).toBe(false);
+    expect(assistant.yoloFor(runs)).toBe(false);
   });
 
   it("should run a task's conversation in YOLO only while the chat that set it up is", () => {
     const origin = assistant.createConversation("Where I asked", NOW);
+    assistant.setYolo(origin, false);
     const taskId = assistant.addTask({ title: "Daily", prompt: "Sum up", schedule: DAILY }, NOW, NOW);
     const runs = assistant.createConversation("Daily", NOW, taskId);
     assistant.setTaskOrigin(taskId, origin);
