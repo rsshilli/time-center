@@ -2,6 +2,7 @@ import { lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { SERVER_NAME } from "./McpServer";
+import { type QbdcodeGuard, qbdcodeDeniesGlob, qbdcodeDeniesRead } from "./qbdcodeGuard";
 import { type ShellWord, shellSegments } from "./shellWords";
 
 /**
@@ -161,6 +162,12 @@ export interface PermissionContext {
   alwaysCommands: readonly string[];
   /** The chat is in YOLO: everything runs without a card except what other people would see and secrets. */
   yolo?: boolean;
+  /**
+   * QbDCode's guard, when it is installed. With it, YOLO works as QbDCode does (Ryan, 2026-12-09: "exactly QbDCode"):
+   * everything runs except what the guard refuses and the files QbDCode won't read. Without it, YOLO's own stricter
+   * allow-list decides.
+   */
+  guard?: QbdcodeGuard | null;
 }
 
 /** What a program's "Always allow" rules may cover. */
@@ -320,7 +327,9 @@ export function permissionNeed(toolName: string, input: Record<string, unknown>,
     return { kind: "allow" };
   }
   // YOLO also covers a scheduled run whose chat is in YOLO; what it still won't do alone is refused below.
-  if (context.yolo === true && yoloAllows(toolName, input)) {
+  // A scheduled run has nobody watching, so it keeps YOLO's stricter rules even when QbDCode's guard is installed.
+  const useGuard = context.guard && !context.scheduled;
+  if (context.yolo === true && (useGuard ? qbdcodeAllows(context.guard!, toolName, input, context.workspaceDir) : yoloAllows(toolName, input))) {
     return { kind: "allow" };
   }
   if (context.scheduled) {
@@ -333,6 +342,38 @@ export function permissionNeed(toolName: string, input: Record<string, unknown>,
     return { kind: "allow" };
   }
   return { kind: "ask" };
+}
+
+/**
+ * What YOLO lets run when QbDCode's guard is installed: everything QbDCode lets run under bypassPermissions. A command
+ * asks only when the guard would refuse it (wiping a drive or home folder, force-pushing, sending a .env or keys off
+ * the Mac, download-and-run, printing a .env…), and a read asks only for a file QbDCode never reads (.env, keys,
+ * credential files). Edits, connector tools and the browser all run. Only guard.js and QbDCode's settings deny list
+ * are copied; its other hooks (edit-guard, commit-guard, secret-mask…) are not. A guard that throws asks.
+ * @param guard QbDCode's guard.
+ * @param toolName The tool.
+ * @param input Its input.
+ * @param cwd The folder commands run in.
+ * @returns Whether it runs without a card.
+ */
+export function qbdcodeAllows(guard: QbdcodeGuard, toolName: string, input: Record<string, unknown>, cwd: string): boolean {
+  if (toolName === "Bash") {
+    try {
+      return guard.commandProblem(String(input.command ?? ""), cwd) === null;
+    } catch {
+      return false;
+    }
+  }
+  if (FILE_READ_TOOLS.has(toolName)) {
+    const paths = [input.file_path, input.notebook_path, input.path].filter((value): value is string => typeof value === "string");
+    if (paths.some((path) => qbdcodeDeniesRead(path) || qbdcodeDeniesRead(realPath(path)))) {
+      return false;
+    }
+    // Glob's `pattern` and Grep's `glob` pick the files searched, so they mustn't reach a denied file either.
+    const globs = toolName === "Glob" ? [input.pattern] : [input.glob];
+    return !globs.some((glob) => typeof glob === "string" && qbdcodeDeniesGlob(glob));
+  }
+  return true;
 }
 
 /**

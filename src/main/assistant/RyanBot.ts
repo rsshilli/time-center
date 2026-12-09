@@ -19,6 +19,7 @@ import type { AgentEvent, AgentResult, ClaudeAgent, Nudge } from "./ClaudeAgent"
 import { APPROVE_TOOL, type McpOpening, type McpServer, SERVER_NAME, permissionAnswer } from "./McpServer";
 import { BLOCKED_TOOLS, READ_TOOLS, canAlwaysAllow, commandRulesFor, describePermission, permissionNeed, stepLabel } from "./agentPolicy";
 import type { AlwaysCommands } from "./alwaysCommands";
+import { type QbdcodeGuard, qbdcodeGuard } from "./qbdcodeGuard";
 import { REACT_TOOL, runTool, type ToolDeps } from "./assistantTools";
 import type { Workspace } from "./workspace";
 
@@ -63,6 +64,8 @@ export interface RyanBotDeps {
   permissionWaitMs?: number;
   /** Commands you chose "Always allow" for, kept across chats; none when left out. */
   alwaysCommands?: Pick<AlwaysCommands, "list" | "add">;
+  /** Loads QbDCode's guard for YOLO; the installed one when left out (tests pass their own or none). */
+  qbdcodeGuard?: () => QbdcodeGuard | null;
 }
 
 /** A message being answered: its conversation, and the reply once it's finished. */
@@ -781,6 +784,8 @@ export class RyanBot {
       alwaysCommands: this.deps.alwaysCommands?.list() ?? [],
       // Read on every call, so switching YOLO off mid-reply takes effect at the next step.
       yolo: this.deps.store.yoloFor(turn.conversationId),
+      // QbDCode's own guard, reloaded when QbDCode updates it; YOLO falls back to its stricter rules without it.
+      guard: this.deps.qbdcodeGuard === undefined ? qbdcodeGuard() : this.deps.qbdcodeGuard(),
     });
     if (need.kind === "allow") {
       return permissionAnswer(true, input);

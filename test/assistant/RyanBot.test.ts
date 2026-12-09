@@ -78,6 +78,8 @@ describe("RyanBot", () => {
   const makeBot = (extra: Partial<RyanBotDeps> = {}) => {
     let handler: McpHandler | null = null;
     deps = {
+      // No QbDCode guard unless a test brings one, so results don't depend on what this Mac has installed.
+      qbdcodeGuard: () => null,
       store: assistant,
       agent: {
         run: async (request) => {
@@ -687,6 +689,24 @@ describe("RyanBot", () => {
     expect(card.text).toBe("git push origin main");
     bot.decline(card.id);
     await push.done;
+  });
+
+  it("should let QbDCode's guard decide a YOLO chat's commands when it is installed", async () => {
+    bot = makeBot({ qbdcodeGuard: () => ({ commandProblem: (command) => (command.includes("--force") ? "force-push" : null) }) });
+    const first = bot.send(null, "Hi");
+    await first.done;
+    const conversationId = first.conversationId;
+
+    scripts.push(useTool("Bash", { command: "git push origin main" }, "Pushed.", "t1"));
+    await bot.send(conversationId, "Push it").done;
+    expect(assistant.listApprovals(conversationId)).toEqual([]);
+
+    scripts.push(useTool("Bash", { command: "git push --force origin main" }, "Forced.", "t2"));
+    const force = bot.send(conversationId, "Force it");
+    const card = await cardIn(conversationId);
+    expect(card.text).toBe("git push --force origin main");
+    bot.decline(card.id);
+    await force.done;
   });
 
   it("should give a task the chat that set it up, so its runs follow that chat's YOLO", async () => {

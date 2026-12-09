@@ -23,6 +23,7 @@ import {
 } from "../shared/assistant";
 import { parseAssistantText, parseInline, shortWhen, upcomingWhen, type Inline } from "./assistantText";
 import { type CardField, type CardValue, cardFields } from "./cardDetails";
+import { htmlToMarkdown } from "./pasteMarkdown";
 import { ATTACH_ACCEPT, MAX_ATTACHMENTS, type NewAttachment } from "../shared/attachments";
 import { composeChatMessage } from "../shared/chatMessage";
 import { DraftChips, type DraftFile, SentAttachments, forget, readDraftFiles } from "./attachmentUi";
@@ -290,7 +291,7 @@ function YoloSwitch({ on, onChange }: { on: boolean; onChange: (on: boolean) => 
       <span className="ryanbot-yolo-label">
         <strong>YOLO</strong>{" "}
         {on
-          ? "on: runs commands and edits without asking. Still asks before sending, posting or pushing, and before touching passwords."
+          ? "on: works like QbDCode — does everything without asking, except wiping folders, git commit or push, sudo, download-and-run, sending secrets off the Mac, and reading .env or key files."
           : "off: asks before each command or edit."}
       </span>
     </label>
@@ -404,7 +405,8 @@ function Turn({
         <div className="ryanbot-bubble">
           {turn.scheduled && <div className="ryanbot-scheduled">⏰ Scheduled task</div>}
           <SentAttachments attachments={turn.attachments} onError={onError} />
-          {turn.text}
+          {/* The same Markdown as RyanBot's replies, so a pasted list or bold label reads the way it was copied. */}
+          {turn.text !== "" && <ReplyText text={turn.text} />}
           {turn.reaction && (
             <span className="ryanbot-reaction-badge" role="img" title={`${name} reacted ${turn.reaction}`} aria-label={`${name} reacted ${turn.reaction}`}>
               {turn.reaction}
@@ -560,13 +562,17 @@ function ReplyText({ text }: { text: string }) {
         ) : block.ordered ? (
           <ol key={at}>
             {block.items.map((item, index) => (
-              <li key={index}>{inline(item)}</li>
+              <li key={index} className={block.levels[index] > 0 ? `level-${block.levels[index]}` : undefined}>
+                {inline(item)}
+              </li>
             ))}
           </ol>
         ) : (
           <ul key={at}>
             {block.items.map((item, index) => (
-              <li key={index}>{inline(item)}</li>
+              <li key={index} className={block.levels[index] > 0 ? `level-${block.levels[index]}` : undefined}>
+                {inline(item)}
+              </li>
             ))}
           </ul>
         ),
@@ -1054,7 +1060,8 @@ function Composer({
   useEffect(() => () => forget(current.current), []);
 
   /**
-   * Takes pictures and files from a paste; plain text pastes as usual.
+   * Takes pictures and files from a paste. Text copied from Claude Desktop or a web page keeps its headings, bold,
+   * lists and links as Markdown; anything else pastes as usual.
    * @param event The paste.
    */
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -1062,6 +1069,17 @@ function Composer({
     if (pasted.length > 0) {
       event.preventDefault();
       void addFiles(pasted);
+      return;
+    }
+    const markdown = htmlToMarkdown(event.clipboardData.getData("text/html"));
+    if (markdown === null) {
+      return;
+    }
+    event.preventDefault();
+    // insertText keeps ⌘Z working and fires the box's onChange, as a typed paste would.
+    if (!document.execCommand("insertText", false, markdown)) {
+      const target = event.currentTarget;
+      setText(`${target.value.slice(0, target.selectionStart)}${markdown}${target.value.slice(target.selectionEnd)}`);
     }
   };
 

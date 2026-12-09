@@ -5,15 +5,31 @@ describe("parseAssistantText", () => {
   it("should split a reply into paragraphs and lists", () => {
     expect(parseAssistantText("You spent **6 h** on QI-12.\n\n- Monday 3 h\n- Tuesday 3 h\n1. First\n2. Second\nDone.")).toEqual([
       { kind: "paragraph", lines: [[{ kind: "plain", text: "You spent " }, { kind: "bold", text: "6 h" }, { kind: "plain", text: " on QI-12." }]] },
-      { kind: "list", ordered: false, items: [[{ kind: "plain", text: "Monday 3 h" }], [{ kind: "plain", text: "Tuesday 3 h" }]] },
-      { kind: "list", ordered: true, items: [[{ kind: "plain", text: "First" }], [{ kind: "plain", text: "Second" }]] },
+      { kind: "list", ordered: false, items: [[{ kind: "plain", text: "Monday 3 h" }], [{ kind: "plain", text: "Tuesday 3 h" }]], levels: [0, 0] },
+      { kind: "list", ordered: true, items: [[{ kind: "plain", text: "First" }], [{ kind: "plain", text: "Second" }]], levels: [0, 0] },
       { kind: "paragraph", lines: [[{ kind: "plain", text: "Done." }]] },
     ]);
   });
 
-  it("should keep a paragraph's lines together and drop heading marks", () => {
+  it("should keep a paragraph's lines together and show a heading as a bold line", () => {
     expect(parseAssistantText("## Today\nLine two")).toEqual([
-      { kind: "paragraph", lines: [[{ kind: "plain", text: "Today" }], [{ kind: "plain", text: "Line two" }]] },
+      { kind: "paragraph", lines: [[{ kind: "bold", text: "Today" }], [{ kind: "plain", text: "Line two" }]] },
+    ]);
+  });
+
+  it("should keep nested bullets in their parent's list with how deep each one is", () => {
+    expect(parseAssistantText("- **Truman:** intern\n  - You review his code.\n    - Twice a week\n- Paul")).toEqual([
+      {
+        kind: "list",
+        ordered: false,
+        items: [
+          [{ kind: "bold", text: "Truman:" }, { kind: "plain", text: " intern" }],
+          [{ kind: "plain", text: "You review his code." }],
+          [{ kind: "plain", text: "Twice a week" }],
+          [{ kind: "plain", text: "Paul" }],
+        ],
+        levels: [0, 1, 2, 0],
+      },
     ]);
   });
 

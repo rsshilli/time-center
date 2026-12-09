@@ -2743,6 +2743,27 @@ button.sprint-status.doing {
   padding-left: 22px;
 }
 
+/* Nested items sit under their parent with a hollow bullet, as Claude shows them. */
+.ryanbot-text li.level-1 { margin-left: 20px; list-style-type: circle; }
+.ryanbot-text li.level-2 { margin-left: 40px; list-style-type: square; }
+.ryanbot-text li.level-3,
+.ryanbot-text li.level-4 { margin-left: 60px; list-style-type: square; }
+.ryanbot-text ol li.level-1,
+.ryanbot-text ol li.level-2,
+.ryanbot-text ol li.level-3,
+.ryanbot-text ol li.level-4 { list-style-type: disc; }
+
+/* Your own message drawn as Markdown: white on blue, with the paragraph spacing tightened to fit a bubble. */
+.ryanbot-bubble .ryanbot-text { white-space: normal; }
+.ryanbot-bubble .ryanbot-text p { margin: 0 0 6px; }
+.ryanbot-bubble .ryanbot-text p:last-child,
+.ryanbot-bubble .ryanbot-text ul:last-child,
+.ryanbot-bubble .ryanbot-text ol:last-child { margin-bottom: 0; }
+.ryanbot-bubble .ryanbot-text ul,
+.ryanbot-bubble .ryanbot-text ol { margin: 2px 0 6px; padding-left: 20px; }
+.ryanbot-bubble .ryanbot-text a { color: #fff; text-decoration: underline; }
+.ryanbot-bubble .ryanbot-text code { background: rgba(255, 255, 255, 0.18); box-shadow: none; color: #fff; }
+
 .ryanbot-text code {
   padding: 1px 4px;
   border-radius: 4px;

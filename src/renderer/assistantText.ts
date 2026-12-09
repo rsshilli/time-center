@@ -6,7 +6,10 @@ export interface Inline {
 }
 
 /** A block of a reply: a paragraph, or a list. */
-export type TextBlock = { kind: "paragraph"; lines: Inline[][] } | { kind: "list"; ordered: boolean; items: Inline[][] };
+export type TextBlock =
+  | { kind: "paragraph"; lines: Inline[][] }
+  /** `levels[i]` is how far item i is nested: 0 for a top bullet, 1 for one indented under it, and so on. */
+  | { kind: "list"; ordered: boolean; items: Inline[][]; levels: number[] };
 
 /**
  * Reads the little Markdown RyanBot is allowed (**bold**, `code`, lists with "- " or "1. ") into blocks the chat
@@ -17,16 +20,21 @@ export type TextBlock = { kind: "paragraph"; lines: Inline[][] } | { kind: "list
 export function parseAssistantText(text: string): TextBlock[] {
   const blocks: TextBlock[] = [];
   for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
-    const bullet = /^\s*[-*•]\s+(.*)$/.exec(line);
-    const numbered = /^\s*\d+[.)]\s+(.*)$/.exec(line);
+    const bullet = /^(\s*)[-*•]\s+(.*)$/.exec(line);
+    const numbered = /^(\s*)\d+[.)]\s+(.*)$/.exec(line);
     const last = blocks[blocks.length - 1];
     if (bullet || numbered) {
+      const found = (bullet ?? numbered)!;
       const ordered = numbered !== null && bullet === null;
-      const item = parseInline((bullet ?? numbered)![1]);
-      if (last?.kind === "list" && last.ordered === ordered) {
+      const item = parseInline(found[2]);
+      // Two spaces (or a tab) per level, as Markdown nests lists.
+      const level = Math.min(Math.floor(found[1].replace(/\t/g, "  ").length / 2), 4);
+      // A nested item keeps its parent's list going even when it's numbered under bullets, or the other way round.
+      if (last?.kind === "list" && (last.ordered === ordered || level > 0)) {
         last.items.push(item);
+        last.levels.push(level);
       } else {
-        blocks.push({ kind: "list", ordered, items: [item] });
+        blocks.push({ kind: "list", ordered, items: [item], levels: [level] });
       }
       continue;
     }
@@ -34,11 +42,13 @@ export function parseAssistantText(text: string): TextBlock[] {
       blocks.push({ kind: "paragraph", lines: [] });
       continue;
     }
-    const heading = line.replace(/^#{1,6}\s+/, "");
+    const heading = /^#{1,6}\s+(.*)$/.exec(line);
+    // A heading reads as a bold line: the chat has no type sizes of its own.
+    const runs = heading ? parseInline(heading[1]).map((run): Inline => (run.kind === "plain" ? { ...run, kind: "bold" } : run)) : parseInline(line);
     if (last?.kind === "paragraph") {
-      last.lines.push(parseInline(heading));
+      last.lines.push(runs);
     } else {
-      blocks.push({ kind: "paragraph", lines: [parseInline(heading)] });
+      blocks.push({ kind: "paragraph", lines: [runs] });
     }
   }
   return blocks.filter((block) => (block.kind === "paragraph" ? block.lines.length > 0 : true));
