@@ -2639,6 +2639,62 @@ button.sprint-status.doing {
   overflow-wrap: anywhere;
 }
 
+/* RyanBot's reaction to your message, pinned to the bubble's lower-left corner like a chat app's. */
+.ryanbot-turn.user .ryanbot-bubble {
+  position: relative;
+}
+
+.ryanbot-reaction-badge {
+  position: absolute;
+  left: -10px;
+  bottom: -10px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--panel, #fff);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+/* Reactions under a reply: the picked one always shows; the rest show on hover or keyboard focus. */
+.ryanbot-reactions {
+  display: flex;
+  gap: 2px;
+  margin-top: 4px;
+  min-height: 26px;
+}
+
+.ryanbot-reaction {
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 999px;
+  padding: 1px 6px;
+  font-size: 15px;
+  line-height: 22px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.ryanbot-turn.assistant:hover .ryanbot-reaction,
+.ryanbot-reactions:focus-within .ryanbot-reaction {
+  opacity: 0.55;
+}
+
+.ryanbot-turn.assistant:hover .ryanbot-reaction:hover,
+.ryanbot-reaction:focus-visible {
+  opacity: 1;
+  transform: scale(1.15);
+}
+
+.ryanbot-reaction.picked,
+.ryanbot-turn.assistant:hover .ryanbot-reaction.picked {
+  opacity: 1;
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
 .ryanbot-turn.user.nudge {
   flex-direction: column;
   align-items: flex-end;

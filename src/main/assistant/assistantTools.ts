@@ -84,6 +84,9 @@ interface ToolDefinition {
 /** A local day, "YYYY-MM-DD". */
 const DAY = { type: "string", description: "A local day, YYYY-MM-DD." };
 
+/** The tool RyanBot uses to react to Ryan's latest message with an emoji. */
+export const REACT_TOOL = "react_to_message";
+
 /** The tools RyanBot can call, in the Messages API's form. */
 export const TOOLS: ToolDefinition[] = [
   {
@@ -211,6 +214,13 @@ export const TOOLS: ToolDefinition[] = [
     description: "Deletes one of RyanBot's scheduled tasks.",
     input_schema: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
   },
+  {
+    // Run by RyanBot itself (it needs the chat), not by runTool.
+    name: REACT_TOOL,
+    description:
+      "Reacts to Ryan's latest message in this chat with one emoji, shown on his message the way a chat app shows reactions (replaces any reaction you left). An empty string takes it off. Use it sparingly, when a reaction says it better than words.",
+    input_schema: { type: "object", properties: { emoji: { type: "string", description: "One emoji, such as 👍, or \"\" to take it off." } }, required: ["emoji"] },
+  },
 ];
 
 /**
@@ -277,6 +287,9 @@ async function dispatch(deps: ToolDeps, name: string, args: Record<string, unkno
       return answered(describeTasks(deps.tasks.listTasks()));
     case "cancel_task":
       return cancelTask(deps, args);
+    case REACT_TOOL:
+      // RyanBot runs this one itself, since it needs the chat; reaching here means it was called outside a chat.
+      return failed("Reactions only work inside a chat.");
     default:
       return failed(`There's no tool called ${name}.`);
   }

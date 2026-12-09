@@ -17,6 +17,7 @@ import {
   type AssistantTurn,
   describeSchedule,
   MAX_ASSISTANT_MESSAGE_CHARS,
+  REACTIONS,
 } from "../shared/assistant";
 import { parseAssistantText, shortWhen, upcomingWhen, type Inline } from "./assistantText";
 import { ATTACH_ACCEPT, MAX_ATTACHMENTS, type NewAttachment } from "../shared/attachments";
@@ -329,7 +330,8 @@ function Welcome({ onPick }: { onPick: (text: string) => void }) {
 function Conversation({ thread, onError, onPick }: { thread: AssistantThread; onError: (message: string | null) => void; onPick: (text: string) => void }) {
   const end = useRef<HTMLDivElement>(null);
   const last = thread.turns[thread.turns.length - 1];
-  const waiting = thread.busy && last?.role === "user";
+  // A reaction being thought about shows the dots on their own, not inside the reply you reacted to.
+  const waiting = thread.busy && (last?.role === "user" || thread.answeringReaction === true);
   const offered = !thread.busy && last?.role === "assistant" ? last.nextSteps : [];
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
@@ -337,7 +339,14 @@ function Conversation({ thread, onError, onPick }: { thread: AssistantThread; on
   return (
     <div className="ryanbot-thread">
       {thread.turns.map((turn, at) => (
-        <Turn key={turn.id} turn={turn} working={thread.busy && at === thread.turns.length - 1} busy={thread.busy} onError={onError} />
+        <Turn
+          key={turn.id}
+          conversationId={thread.conversation.id}
+          turn={turn}
+          working={thread.busy && !thread.answeringReaction && at === thread.turns.length - 1}
+          busy={thread.busy}
+          onError={onError}
+        />
       ))}
       {offered.length > 0 && (
         <div className="ryanbot-next-steps" aria-label="Next steps">
@@ -364,13 +373,28 @@ function Conversation({ thread, onError, onPick }: { thread: AssistantThread; on
 }
 
 /**
- * One turn: your message on the right, or RyanBot's reply with what it did and its cards.
+ * One turn: your message on the right (with RyanBot's reaction to it), or RyanBot's reply with what it did, its
+ * cards and the reactions you can leave on it.
+ * @param props.conversationId The conversation.
  * @param props.turn The turn.
  * @param props.working Whether RyanBot is still writing it.
  * @param props.busy Whether RyanBot is still answering in this chat, so a nudge not read yet may still be.
  * @param props.onError Shows a problem.
  */
-function Turn({ turn, working, busy, onError }: { turn: AssistantTurn; working: boolean; busy: boolean; onError: (message: string | null) => void }) {
+function Turn({
+  conversationId,
+  turn,
+  working,
+  busy,
+  onError,
+}: {
+  conversationId: number;
+  turn: AssistantTurn;
+  working: boolean;
+  busy: boolean;
+  onError: (message: string | null) => void;
+}) {
+  const name = useBotName();
   if (turn.role === "user") {
     return (
       <div className={`ryanbot-turn user${turn.nudge ? " nudge" : ""}`}>
@@ -378,6 +402,11 @@ function Turn({ turn, working, busy, onError }: { turn: AssistantTurn; working: 
           {turn.scheduled && <div className="ryanbot-scheduled">⏰ Scheduled task</div>}
           <SentAttachments attachments={turn.attachments} onError={onError} />
           {turn.text}
+          {turn.reaction && (
+            <span className="ryanbot-reaction-badge" role="img" title={`${name} reacted ${turn.reaction}`} aria-label={`${name} reacted ${turn.reaction}`}>
+              {turn.reaction}
+            </span>
+          )}
         </div>
         {turn.nudge && <NudgeState state={turn.nudge} busy={busy} />}
       </div>
@@ -423,7 +452,41 @@ function Turn({ turn, working, busy, onError }: { turn: AssistantTurn; working: 
             {turn.error}
           </p>
         )}
+        {turn.text && !working && <ReactionBar conversationId={conversationId} turn={turn} onError={onError} />}
       </div>
+    </div>
+  );
+}
+
+/**
+ * The emoji you can react to a reply with. The one you picked always shows; the rest appear when you hover the reply.
+ * Clicking your current one takes it off.
+ * @param props.conversationId The conversation.
+ * @param props.turn The reply.
+ * @param props.onError Shows a problem.
+ */
+function ReactionBar({ conversationId, turn, onError }: { conversationId: number; turn: AssistantTurn; onError: (message: string | null) => void }) {
+  return (
+    <div className={`ryanbot-reactions${turn.reaction ? " chosen" : ""}`} role="group" aria-label="React">
+      {REACTIONS.map((emoji) => {
+        const picked = turn.reaction === emoji;
+        return (
+          <button
+            type="button"
+            key={emoji}
+            className={`ryanbot-reaction${picked ? " picked" : ""}`}
+            aria-pressed={picked}
+            title={picked ? "Take your reaction off" : `React ${emoji}`}
+            aria-label={picked ? `Take your ${emoji} reaction off` : `React ${emoji}`}
+            onClick={() => {
+              onError(null);
+              window.timeCenter.reactToAssistantMessage(conversationId, turn.id, picked ? null : emoji).catch((caught: unknown) => onError(readableError(caught)));
+            }}
+          >
+            {emoji}
+          </button>
+        );
+      })}
     </div>
   );
 }

@@ -78,6 +78,7 @@ const api: TimeCenterApi = {
   deleteAssistantConversation: (conversationId) => ipcRenderer.invoke(IPC.deleteAssistantConversation, conversationId),
   setAssistantYolo: (conversationId, yolo) => ipcRenderer.invoke(IPC.setAssistantYolo, conversationId, yolo),
   setAssistantPinned: (conversationId, pinned) => ipcRenderer.invoke(IPC.setAssistantPinned, conversationId, pinned),
+  reactToAssistantMessage: (conversationId, messageId, emoji) => ipcRenderer.invoke(IPC.reactToAssistantMessage, conversationId, messageId, emoji),
   undoAssistantStep: (messageId, index) => ipcRenderer.invoke(IPC.undoAssistantStep, messageId, index),
   approveAssistantCard: (approvalId, text, always) => ipcRenderer.invoke(IPC.approveAssistantCard, approvalId, text, always === true),
   listAlwaysCommands: () => ipcRenderer.invoke(IPC.listAlwaysCommands),

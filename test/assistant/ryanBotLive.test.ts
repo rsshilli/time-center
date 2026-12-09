@@ -153,4 +153,74 @@ describe.skipIf(process.env.RYANBOT_LIVE !== "1")("RyanBot live", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 600_000);
+
+  it("should hear a reaction, never show NO_REPLY, answer a 👎, and react back with its tool", async () => {
+    const store = new Store(":memory:");
+    const assistant = new AssistantStore(store.db);
+    const dir = mkdtempSync(join(homedir(), ".ryanbot-live-"));
+    const opus = new ClaudeCode("opus");
+    const mcp = new McpServer(TOOLS.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.input_schema })));
+    const bot = new RyanBot({
+      store: assistant,
+      agent: new ClaudeAgent(macAgentDeps(() => opus.launch(), () => opus.forgetLogin())),
+      mcp,
+      workspace: new Workspace(dir),
+      tools: {
+        todos: new TodoStore(store.db),
+        tasks: assistant,
+        workLog: async () => "<work_log/>",
+        askCalls: async () => {
+          throw new Error("not used");
+        },
+        meetings: () => [],
+        sprintTickets: async () => ({ tickets: [], sprints: [], problem: null }),
+        ticketMoves: async () => [],
+        findChat: async () => [],
+        chatUnavailable: () => "not in the test",
+        readChat: async () => "not in the test",
+        now: () => Date.now(),
+      },
+      attachments: { read: () => Buffer.alloc(0), remove: () => {} },
+      carryOut: async () => ({ result: "", url: null }),
+      onChange: () => {},
+      name: () => "RyanBot",
+      now: () => Date.now(),
+    });
+    /** Waits until RyanBot has finished answering. */
+    const settled = async (id: number) => {
+      const until = Date.now() + 300_000;
+      while (bot.thread(id)!.busy && Date.now() < until) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+    };
+    try {
+      const first = bot.send(null, "Tell me a one-line joke about rabbits. Only the joke.");
+      await first.done;
+      const id = first.conversationId;
+      const joke = bot.thread(id)!.turns.filter((turn) => turn.role === "assistant").at(-1)!;
+
+      bot.react(id, joke.id, "😂");
+      await settled(id);
+      const afterLaugh = bot.thread(id)!.turns;
+      console.log("AFTER 😂:", afterLaugh.map((turn) => `${turn.role}: ${turn.text} [${turn.reaction}]`));
+
+      bot.react(id, joke.id, "👎");
+      await settled(id);
+      const afterDown = bot.thread(id)!.turns;
+      console.log("AFTER 👎:", afterDown.map((turn) => `${turn.role}: ${turn.text} [${turn.reaction}]`));
+
+      await bot.send(id, "React to this message with a 👍 using your reaction tool. Don't write anything else.").done;
+      const afterAsk = bot.thread(id)!.turns;
+      console.log("AFTER ASK:", afterAsk.map((turn) => `${turn.role}: ${turn.text} [${turn.reaction}]`));
+
+      expect(afterDown.find((turn) => turn.id === joke.id)?.reaction).toBe("👎");
+      expect([...afterLaugh, ...afterDown, ...afterAsk].some((turn) => turn.text.includes("NO_REPLY"))).toBe(false);
+      expect(afterDown.filter((turn) => turn.role === "assistant").length).toBeGreaterThan(afterLaugh.filter((turn) => turn.role === "assistant").length);
+      expect(afterAsk.filter((turn) => turn.role === "user").at(-1)?.reaction).toBe("👍");
+    } finally {
+      mcp.close();
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 900_000);
 });

@@ -12,6 +12,7 @@ import {
   MAX_MEDIA_BYTES,
   MAX_MEDIA_IN_HISTORY,
   failedFiles,
+  isOneEmoji,
   splitNextSteps,
   systemPrompt,
   toTurns,
@@ -423,6 +424,155 @@ describe("RyanBot", () => {
     expect(requests).toHaveLength(1);
   });
 
+  /** Sends a message, waits for the reply, and returns the conversation and the reply's turn id. */
+  const answered = async (text: string, reply: string) => {
+    scripts.push(say(reply));
+    const sent = bot.send(null, text);
+    await sent.done;
+    const turn = bot.thread(sent.conversationId)!.turns.find((each) => each.text === reply)!;
+    return { conversationId: sent.conversationId, replyId: turn.id };
+  };
+
+  /** Waits until RyanBot has finished answering in a conversation. */
+  const settled = (conversationId: number) => vi.waitFor(() => expect(bot.thread(conversationId)!.busy).toBe(false));
+
+  it("should tell RyanBot about a reaction in a turn of its own and show nothing when it answers NO_REPLY", async () => {
+    const { conversationId, replyId } = await answered("Find my notes", "Here they are.");
+    scripts.push(say("NO_REPLY"));
+
+    bot.react(conversationId, replyId, "👍");
+    await settled(conversationId);
+
+    expect(requests).toHaveLength(2);
+    const note = JSON.stringify(requests[1].content);
+    expect(note).toContain('Ryan reacted 👍 to your message: \\"Here they are.\\"');
+    expect(note).toContain("NO_REPLY");
+    const turns = bot.thread(conversationId)!.turns;
+    expect(turns.map((turn) => [turn.role, turn.text, turn.reaction])).toEqual([
+      ["user", "Find my notes", null],
+      ["assistant", "Here they are.", "👍"],
+    ]);
+  });
+
+  it("should say it's answering a reaction while it thinks, without marking the reacted reply as being written", async () => {
+    const { conversationId, replyId } = await answered("Hi", "Hello.");
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    scripts.push(async () => {
+      await gate;
+      return { text: "NO_REPLY" };
+    });
+
+    bot.react(conversationId, replyId, "❤️");
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+
+    expect(bot.thread(conversationId)).toMatchObject({ busy: true, answeringReaction: true });
+    release();
+    await settled(conversationId);
+    expect(bot.thread(conversationId)!.answeringReaction).toBe(false);
+  });
+
+  it("should hide a NO_REPLY that ends a reply which said other things first", async () => {
+    const { conversationId, replyId } = await answered("Hi", "Hello.");
+    scripts.push(async (request) => {
+      request.onEvent({ type: "assistant", content: [{ type: "text", text: "Glad you liked it." }] });
+      request.onEvent({ type: "assistant", content: [{ type: "text", text: "NO_REPLY" }] });
+      return { text: "NO_REPLY" };
+    });
+
+    bot.react(conversationId, replyId, "🔥");
+    await settled(conversationId);
+
+    expect(bot.thread(conversationId)!.turns.map((turn) => turn.text)).toEqual(["Hi", "Hello.", "Glad you liked it."]);
+  });
+
+  it("should show RyanBot's words about a reaction as a new reply, not added to the one reacted to", async () => {
+    const { conversationId, replyId } = await answered("Draft it", "Draft done.");
+    scripts.push(say("Sorry, what should I change?"));
+
+    bot.react(conversationId, replyId, "👎");
+    await settled(conversationId);
+
+    const turns = bot.thread(conversationId)!.turns;
+    expect(turns.map((turn) => turn.text)).toEqual(["Draft it", "Draft done.", "Sorry, what should I change?"]);
+    expect(turns[1].reaction).toBe("👎");
+    expect(turns[2].reaction).toBeNull();
+  });
+
+  it("should send a reaction made while RyanBot is still answering as a hidden nudge", async () => {
+    const { conversationId, replyId } = await answered("One", "First reply.");
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const inbox: unknown[] = [];
+    scripts.push(async (request) => {
+      request.onInbox?.((content) => {
+        inbox.push(content);
+        return true;
+      });
+      await gate;
+      request.onInbox?.(null);
+      request.onEvent({ type: "assistant", content: [{ type: "text", text: "Second reply." }] });
+      return { text: "Second reply." };
+    });
+    const sent = bot.send(conversationId, "Two");
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
+
+    bot.react(conversationId, replyId, "🔥");
+
+    expect(JSON.stringify(inbox)).toContain("Ryan reacted 🔥");
+    release();
+    await sent.done;
+    expect(requests).toHaveLength(2);
+    expect(bot.thread(conversationId)!.turns.map((turn) => turn.text)).toEqual(["One", "First reply.", "Two", "Second reply."]);
+  });
+
+  it("should take a reaction off, or keep the same one, without telling RyanBot again", async () => {
+    const { conversationId, replyId } = await answered("Hi", "Hello.");
+    scripts.push(say("NO_REPLY"));
+    bot.react(conversationId, replyId, "❤️");
+    await settled(conversationId);
+
+    bot.react(conversationId, replyId, "❤️");
+    bot.react(conversationId, replyId, null);
+
+    expect(requests).toHaveLength(2);
+    expect(bot.thread(conversationId)!.turns[1].reaction).toBeNull();
+  });
+
+  it("should refuse a reaction that isn't on the list, or one on your own message", async () => {
+    const { conversationId, replyId } = await answered("Hi", "Hello.");
+    const mine = bot.thread(conversationId)!.turns[0].id;
+
+    expect(() => bot.react(conversationId, replyId, "🍕")).toThrow(/Not a reaction/);
+    expect(() => bot.react(conversationId, mine, "👍")).toThrow(/only react to a reply/);
+    expect(() => bot.react(conversationId + 1, replyId, "👍")).toThrow(/gone/);
+    expect(requests).toHaveLength(1);
+  });
+
+  it("should let RyanBot react to your latest message with one emoji, and refuse words", async () => {
+    scripts.push(useTool("react_to_message", { emoji: "hooray" }, "Hm."));
+    scripts.push(useTool("react_to_message", { emoji: "🎉" }, "On it."));
+    const first = bot.send(null, "Ship it");
+    await first.done;
+    const sent = bot.send(first.conversationId, "Ship it now");
+    await sent.done;
+
+    const turns = bot.thread(sent.conversationId)!.turns;
+    expect(turns.find((turn) => turn.text === "Ship it")?.reaction).toBeNull();
+    expect(turns.find((turn) => turn.text === "Ship it now")?.reaction).toBe("🎉");
+    expect(JSON.stringify(assistant.listMessages(sent.conversationId))).toContain("Give one emoji");
+  });
+
+  it("should refuse a reaction from a scheduled run, leaving Ryan's older messages alone", async () => {
+    const { conversationId } = await answered("Ship it", "Shipped.");
+    scripts.push(useTool("react_to_message", { emoji: "👍" }, "Summary done."));
+
+    await bot.send(conversationId, "Sum up my day", { scheduled: true }).done;
+
+    expect(bot.thread(conversationId)!.turns.find((turn) => turn.text === "Ship it")?.reaction).toBeNull();
+    expect(JSON.stringify(assistant.listMessages(conversationId))).toContain("scheduled run");
+  });
+
   it("should show an Allow card for a command, run it once allowed, and show what ran", async () => {
     scripts.push(useTool("Bash", { command: "brew uninstall --cask jetbrains-toolbox", description: "Uninstall Toolbox" }, "Uninstalled."));
     const sent = bot.send(carefulChat(), "Uninstall JetBrains Toolbox");
@@ -587,6 +737,20 @@ describe("RyanBot", () => {
   });
 });
 
+describe("isOneEmoji", () => {
+  it("should accept one emoji, including skin tones, ZWJ sequences and flags", () => {
+    for (const emoji of ["👍", "❤️", "👍🏽", "🏳️‍🌈", "🇺🇸", "👨‍👩‍👧‍👦"]) {
+      expect(isOneEmoji(emoji), emoji).toBe(true);
+    }
+  });
+
+  it("should refuse words, two emoji, and one emoji padded with combining marks", () => {
+    for (const text of ["yay", "👍👍", "👍 ok", "", `👍${"́".repeat(20)}`]) {
+      expect(isOneEmoji(text), text).toBe(false);
+    }
+  });
+});
+
 describe("transcriptOf", () => {
   /** A saved message. */
   const row = (id: number, role: "user" | "assistant", text: string): StoredMessage => ({
@@ -598,6 +762,21 @@ describe("transcriptOf", () => {
     steps: [],
     error: null,
     scheduled: false,
+  });
+
+  it("should mark reactions on both sides and leave hidden notes out", () => {
+    const text = transcriptOf(
+      [
+        { ...row(1, "user", "Ship it"), reaction: "🎉" },
+        { ...row(2, "assistant", "Shipped."), reaction: "🔥" },
+        { ...row(3, "user", "[Ryan reacted 🔥 to your message]"), hidden: true },
+      ],
+      "RyanBot",
+    );
+
+    expect(text).toContain("Ryan: Ship it [RyanBot reacted 🎉]");
+    expect(text).toContain("RyanBot: Shipped. [Ryan reacted 🔥]");
+    expect(text).not.toContain("to your message");
   });
 
   it("should write the chat as Ryan and the bot's lines, and keep the newest part when long", () => {

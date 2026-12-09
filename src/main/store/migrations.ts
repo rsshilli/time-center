@@ -379,4 +379,10 @@ export const MIGRATIONS: readonly string[] = [
   -- NULL for every other message.
   ALTER TABLE assistant_messages ADD COLUMN nudge TEXT;
   `,
+  `
+  -- Emoji reactions: the one the other side left on a message (Ryan's on RyanBot's replies, RyanBot's on Ryan's
+  -- messages), or NULL. hidden = 1 for rows the chat never shows: the note telling RyanBot about a reaction.
+  ALTER TABLE assistant_messages ADD COLUMN reaction TEXT;
+  ALTER TABLE assistant_messages ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

@@ -721,6 +721,7 @@ export const IPC = {
   deleteAssistantConversation: "assistant:delete",
   setAssistantYolo: "assistant:set-yolo",
   setAssistantPinned: "assistant:set-pinned",
+  reactToAssistantMessage: "assistant:react",
   undoAssistantStep: "assistant:undo",
   approveAssistantCard: "assistant:approve",
   declineAssistantCard: "assistant:decline",
@@ -896,6 +897,8 @@ export interface TimeCenterApi {
   setAssistantYolo(conversationId: number, yolo: boolean): Promise<void>;
   /** Pins a chat to the top of RyanBot's list, or unpins it. */
   setAssistantPinned(conversationId: number, pinned: boolean): Promise<void>;
+  /** Reacts to one of RyanBot's replies with an emoji (null takes yours off); RyanBot is told about a new one. */
+  reactToAssistantMessage(conversationId: number, messageId: number, emoji: string | null): Promise<void>;
   /** Takes back a change RyanBot made to your TODOs or tasks. */
   undoAssistantStep(messageId: number, index: number): Promise<void>;
   /** Carries out an approval card, with the message as you edited it; for an Allow card, always also allows that tool

@@ -80,6 +80,8 @@ describe("AssistantStore", () => {
       error: "Bedrock said: no",
       scheduled: true,
       nudge: null,
+      reaction: null,
+      hidden: false,
     });
   });
 
@@ -93,6 +95,20 @@ describe("AssistantStore", () => {
 
     expect(assistant.getMessage(nudge)?.nudge).toBe("read");
     expect(assistant.getMessage(plain)?.nudge).toBeNull();
+  });
+
+  it("should set and clear a message's reaction, and keep a hidden note hidden", () => {
+    const id = assistant.createConversation("Chat", NOW);
+    const reply = assistant.addMessage(id, "assistant", [{ type: "text", text: "Done." }], NOW);
+    const note = assistant.addMessage(id, "user", [{ type: "text", text: "[Ryan reacted 👍]" }], NOW, { hidden: true });
+    expect(assistant.getMessage(reply)).toMatchObject({ reaction: null, hidden: false });
+
+    assistant.setReaction(reply, "👍");
+    expect(assistant.getMessage(reply)?.reaction).toBe("👍");
+    assistant.setReaction(reply, null);
+
+    expect(assistant.getMessage(reply)?.reaction).toBeNull();
+    expect(assistant.getMessage(note)?.hidden).toBe(true);
   });
 
   it("should delete a conversation with its messages and approvals, and unhook its task", () => {

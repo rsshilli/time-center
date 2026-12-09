@@ -57,6 +57,9 @@ export function registerAssistantIpc(deps: AssistantIpcDependencies): void {
   ipcMain.handle(IPC.deleteAssistantConversation, (_event, id: unknown) => bot.delete(assertRowId(id)));
   ipcMain.handle(IPC.setAssistantYolo, (_event, id: unknown, yolo: unknown) => bot.setYolo(assertRowId(id), yolo === true));
   ipcMain.handle(IPC.setAssistantPinned, (_event, id: unknown, pinned: unknown) => bot.setPinned(assertRowId(id), pinned === true));
+  ipcMain.handle(IPC.reactToAssistantMessage, (_event, id: unknown, messageId: unknown, emoji: unknown) =>
+    bot.react(assertRowId(id), assertRowId(messageId), emoji),
+  );
   ipcMain.handle(IPC.undoAssistantStep, (_event, messageId: unknown, index: unknown) => {
     if (typeof index !== "number" || !Number.isInteger(index) || index < 0) {
       throw new Error(`Not a step: ${String(index)}`);

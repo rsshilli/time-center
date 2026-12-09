@@ -38,6 +38,10 @@ export interface StoredMessage {
   scheduled: boolean;
   /** For a message you sent while a reply was being written: whether Claude has read it yet. */
   nudge?: NudgeState | null;
+  /** The emoji the other side reacted with (Ryan on a reply, RyanBot on Ryan's message), or null. */
+  reaction?: string | null;
+  /** Whether the chat never shows it (the note telling RyanBot about a reaction). */
+  hidden?: boolean;
 }
 
 /** One Messages API content block (text, tool_use or tool_result), kept as the API gave it. */
@@ -195,11 +199,11 @@ export class AssistantStore {
     role: "user" | "assistant",
     content: ContentBlock[],
     now: number,
-    extra: { steps?: StoredStep[]; error?: string | null; scheduled?: boolean; nudge?: NudgeState | null } = {},
+    extra: { steps?: StoredStep[]; error?: string | null; scheduled?: boolean; nudge?: NudgeState | null; hidden?: boolean } = {},
   ): number {
     const result = this.db
       .prepare(
-        "INSERT INTO assistant_messages (conversation_id, role, content, at, steps, error, scheduled, nudge) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO assistant_messages (conversation_id, role, content, at, steps, error, scheduled, nudge, hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         conversationId,
@@ -210,6 +214,7 @@ export class AssistantStore {
         extra.error ?? null,
         extra.scheduled ? 1 : 0,
         extra.nudge ?? null,
+        extra.hidden ? 1 : 0,
       );
     this.db.prepare("UPDATE assistant_conversations SET updated_at = ? WHERE id = ?").run(iso(now), conversationId);
     return Number(result.lastInsertRowid);
@@ -224,6 +229,15 @@ export class AssistantStore {
     for (const id of ids) {
       update.run(id);
     }
+  }
+
+  /**
+   * Sets or clears the emoji reaction on a message.
+   * @param id The message.
+   * @param emoji The emoji, or null to take it off.
+   */
+  setReaction(id: number, emoji: string | null): void {
+    this.db.prepare("UPDATE assistant_messages SET reaction = ? WHERE id = ?").run(emoji, id);
   }
 
   /**
@@ -519,6 +533,8 @@ function toMessage(row: Record<string, unknown>): StoredMessage {
     error: row.error === null ? null : String(row.error),
     scheduled: Number(row.scheduled) === 1,
     nudge: row.nudge === "waiting" || row.nudge === "read" ? row.nudge : null,
+    reaction: typeof row.reaction === "string" ? row.reaction : null,
+    hidden: Number(row.hidden) === 1,
   };
 }
 

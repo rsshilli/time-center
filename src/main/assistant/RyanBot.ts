@@ -7,6 +7,7 @@ import {
   CONVERSATIONS_SHOWN,
   MAX_ASSISTANT_MESSAGE_CHARS,
   nextRunTime,
+  REACTIONS,
   titleFrom,
 } from "../../shared/assistant";
 import type { AssistantAttachment } from "../../shared/attachments";
@@ -16,7 +17,7 @@ import type { AgentEvent, AgentResult, ClaudeAgent, Nudge } from "./ClaudeAgent"
 import { APPROVE_TOOL, type McpOpening, type McpServer, SERVER_NAME, permissionAnswer } from "./McpServer";
 import { BLOCKED_TOOLS, READ_TOOLS, canAlwaysAllow, commandRulesFor, describePermission, permissionNeed, stepLabel } from "./agentPolicy";
 import type { AlwaysCommands } from "./alwaysCommands";
-import { runTool, type ToolDeps } from "./assistantTools";
+import { REACT_TOOL, runTool, type ToolDeps } from "./assistantTools";
 import type { Workspace } from "./workspace";
 
 /** Pictures and PDFs sent with a request, at most; older ones are named but not sent again. */
@@ -75,6 +76,21 @@ type PermissionAnswer = "allow" | "always" | "deny";
 /** The tags around the next steps a reply offers, which the chat shows as buttons. */
 const NEXT_STEPS_OPEN = "<next_steps>";
 const NEXT_STEPS_CLOSE = "</next_steps>";
+
+/** What RyanBot answers when a reaction needs no words; such a reply isn't shown. */
+const NO_REPLY_WORD = "NO_REPLY";
+
+/** A reply that is only NO_REPLY (a stray full stop or spaces allowed). */
+const NO_REPLY = new RegExp(`^\\s*${NO_REPLY_WORD}\\.?\\s*$`);
+
+/** The longest emoji RyanBot may react with, in UTF-16 units. */
+const MAX_EMOJI_LENGTH = 16;
+
+/** A NO_REPLY paragraph at the end of a reply that said other things first (spaces or a full stop allowed). */
+const TRAILING_NO_REPLY = new RegExp(`(?:^|\\n\\n)\\s*${NO_REPLY_WORD}\\.?\\s*$`);
+
+/** The most of a reply quoted back to RyanBot when you react to it. */
+const MAX_REACTION_QUOTE_CHARS = 300;
 
 /** The most next-step buttons under a reply, and the longest label. */
 const MAX_NEXT_STEPS = 4;
@@ -156,20 +172,68 @@ export class RyanBot {
     }
     const title = text.trim() === "" ? titleFrom(attachments[0].name) : titleFrom(text);
     const id = conversationId ?? store.createConversation(title, this.deps.now(), options.taskId ?? null);
+    const content: ContentBlock[] = [];
+    if (text.trim() !== "") {
+      content.push({ type: "text", text: text.trim() });
+    }
+    content.push(...attachments.map((attachment) => ({ type: "attachment", ...attachment })));
+    return this.start(id, content, { scheduled: options.scheduled === true, hidden: false });
+  }
+
+  /**
+   * Sets or takes off your reaction to one of RyanBot's replies, and tells RyanBot about a new one so it can answer,
+   * react back or stay quiet: in a short turn of its own, or as a nudge when it's in the middle of a reply.
+   * @param conversationId The conversation.
+   * @param messageId The reply's first message (the turn's id).
+   * @param emoji One of REACTIONS, or null to take yours off.
+   */
+  react(conversationId: number, messageId: number, emoji: unknown): void {
+    if (emoji !== null && !(REACTIONS as readonly unknown[]).includes(emoji)) {
+      throw new Error(`Not a reaction: ${String(emoji)}`);
+    }
+    const { store } = this.deps;
+    const message = store.getMessage(messageId);
+    if (!message || message.conversationId !== conversationId || message.hidden) {
+      throw new Error("That message is gone.");
+    }
+    const reply = toTurns(store.listMessages(conversationId), []).find((turn) => turn.id === messageId);
+    if (!reply || reply.role !== "assistant") {
+      throw new Error("You can only react to a reply.");
+    }
+    const before = reply.reaction;
+    store.setReaction(messageId, emoji as string | null);
+    this.deps.onChange(conversationId);
+    if (emoji === null || emoji === before) {
+      return;
+    }
+    const note: ContentBlock[] = [{ type: "text", text: reactionNote(emoji as string, reply.text) }];
+    if (!this.busy.has(conversationId)) {
+      this.start(conversationId, note, { scheduled: false, hidden: true });
+      return;
+    }
+    const noteId = store.addMessage(conversationId, "user", note, this.deps.now(), { nudge: "waiting", hidden: true });
+    const queued = this.unsent.get(conversationId) ?? [];
+    queued.push({ messageId: noteId, content: note });
+    this.unsent.set(conversationId, queued);
+    this.sendNudges(conversationId);
+  }
+
+  /**
+   * Saves a message of yours (with any approvals settled since the last one) and starts the reply in the background.
+   * @param id The conversation.
+   * @param content What you said, as Messages API blocks.
+   * @param options scheduled when a recurring task sent it; hidden for a note the chat doesn't show.
+   * @returns The conversation, and the reply when it's done.
+   */
+  private start(id: number, content: ContentBlock[], options: { scheduled: boolean; hidden: boolean }): Sent {
+    const { store } = this.deps;
     this.busy.add(id);
     let firstId: number;
     try {
-      const content: ContentBlock[] = [];
       const settled = store.unreportedApprovals(id);
-      if (settled.length > 0) {
-        content.push({ type: "text", text: approvalNote(settled) });
-        store.markReported(settled.map((approval) => approval.id));
-      }
-      if (text.trim() !== "") {
-        content.push({ type: "text", text: text.trim() });
-      }
-      content.push(...attachments.map((attachment) => ({ type: "attachment", ...attachment })));
-      firstId = store.addMessage(id, "user", content, this.deps.now(), { scheduled: options.scheduled === true });
+      const blocks = settled.length > 0 ? [{ type: "text", text: approvalNote(settled) }, ...content] : content;
+      firstId = store.addMessage(id, "user", blocks, this.deps.now(), { scheduled: options.scheduled, hidden: options.hidden });
+      store.markReported(settled.map((approval) => approval.id));
     } catch (error) {
       this.busy.delete(id);
       throw error;
@@ -271,8 +335,13 @@ export class RyanBot {
     if (!conversation) {
       return null;
     }
-    const turns = toTurns(this.deps.store.listMessages(conversationId), this.deps.store.listApprovals(conversationId));
-    return { conversation, turns, busy: this.busy.has(conversationId) };
+    const rows = this.deps.store.listMessages(conversationId);
+    const turns = toTurns(rows, this.deps.store.listApprovals(conversationId));
+    const busy = this.busy.has(conversationId);
+    // A reaction RyanBot hasn't answered yet: its note is the last row, and nothing it writes has come back.
+    const last = rows.at(-1);
+    const answeringReaction = busy && last !== undefined && last.hidden === true && !last.nudge;
+    return { conversation, turns, busy, answeringReaction };
   }
 
   /**
@@ -642,6 +711,9 @@ export class RyanBot {
     if (name === APPROVE_TOOL) {
       return { text: await this.permission(turn, args), isError: false };
     }
+    if (name === REACT_TOOL) {
+      return this.reactBack(turn, args.emoji);
+    }
     const outcome = await runTool(this.deps.tools, name, args);
     // A task remembers the chat that set it up, so its runs follow that chat's YOLO switch.
     if (outcome.step?.undo?.kind === "delete-task" && !turn.scheduled) {
@@ -659,6 +731,34 @@ export class RyanBot {
       this.deps.onChange(turn.conversationId);
     }
     return { text: outcome.result, isError: outcome.isError };
+  }
+
+  /**
+   * RyanBot reacts to your latest message with an emoji (react_to_message), or takes its reaction off.
+   * A scheduled run can't: Ryan's latest message there could be days old and unrelated.
+   * @param turn The reply.
+   * @param emoji One emoji, or "" to take the reaction off.
+   * @returns The text Claude reads.
+   */
+  private reactBack(turn: Turn, emoji: unknown): { text: string; isError: boolean } {
+    if (turn.scheduled) {
+      return { text: "Reactions don't work in a scheduled run; nobody is there to see them.", isError: true };
+    }
+    const conversationId = turn.conversationId;
+    const value = typeof emoji === "string" ? emoji.trim() : "";
+    if (value !== "" && !isOneEmoji(value)) {
+      return { text: "Give one emoji, such as 👍, or an empty string to take your reaction off.", isError: true };
+    }
+    const { store } = this.deps;
+    const latest = toTurns(store.listMessages(conversationId), [])
+      .filter((turn) => turn.role === "user" && !turn.scheduled)
+      .at(-1);
+    if (!latest) {
+      return { text: "Ryan hasn't written anything in this chat to react to.", isError: true };
+    }
+    store.setReaction(latest.id, value === "" ? null : value);
+    this.deps.onChange(conversationId);
+    return { text: value === "" ? "Took your reaction off his latest message." : `Reacted ${value} to his latest message.`, isError: false };
   }
 
   /**
@@ -817,6 +917,7 @@ export function systemPrompt(now: number, name: string, dir: string, todayNotes:
     "",
     "## How to answer",
     "Answer briefly, in plain words, like a capable colleague. You may use **bold**, `code` and lists with \"- \"; no headings or tables. Name TODOs by their text, not only their #id.",
+    `Ryan can react to your replies with an emoji; you're told when he does. You can react to his messages too, with ${REACT_TOOL}, when an emoji says it better than words (a 👍 for "got it, doing it" is fine); don't overdo it.`,
     "## Offer the next step",
     "Before you finish, think about what Ryan would most likely do next with what you just found, and offer to do it for him. When there's an obvious next step (send someone a note, add a TODO, set a reminder, open a ticket, run the fix), end your reply with 2 to 4 options, each a short instruction in Ryan's voice, as the very last thing:",
     `${NEXT_STEPS_OPEN}\n- Send Truman a note about using sync\n- Draft the note to Truman for me to review first\n- I'll handle telling Truman\n${NEXT_STEPS_CLOSE}`,
@@ -841,7 +942,8 @@ export function transcriptOf(rows: readonly StoredMessage[], name: string): stri
     .filter((turn) => turn.text.trim() !== "" || turn.attachments.length > 0)
     .map((turn) => {
       const files = turn.attachments.length > 0 ? ` [attached: ${turn.attachments.map((file) => plainName(file.name)).join(", ")}]` : "";
-      return `${turn.role === "user" ? "Ryan" : name}: ${turn.text.trim()}${files}`;
+      const reaction = turn.reaction ? ` [${turn.role === "user" ? name : "Ryan"} reacted ${turn.reaction}]` : "";
+      return `${turn.role === "user" ? "Ryan" : name}: ${turn.text.trim()}${files}${reaction}`;
     });
   if (lines.length === 0) {
     return "";
@@ -978,7 +1080,14 @@ export function toolResultText(content: unknown): string {
  */
 export function toTurns(rows: readonly StoredMessage[], approvals: readonly StoredApproval[]): AssistantTurn[] {
   const turns: AssistantTurn[] = [];
+  // A note telling RyanBot about a reaction isn't shown, but what answers it is a turn of its own (unless it went in
+  // as a nudge, in the middle of a reply).
+  let afterNote = false;
   for (const row of rows) {
+    if (row.hidden) {
+      afterNote = afterNote || !row.nudge;
+      continue;
+    }
     const typed = row.role === "user" ? row.content.filter((block) => block.type === "text" && !String(block.text).startsWith(APPROVAL_NOTE_TAG)) : [];
     const attached = row.role === "user" ? row.content.filter((block) => block.type === "attachment").map(toAttachment) : [];
     if (row.role === "user" && (typed.length > 0 || attached.length > 0)) {
@@ -994,13 +1103,32 @@ export function toTurns(rows: readonly StoredMessage[], approvals: readonly Stor
         attachments: attached,
         nextSteps: [],
         nudge: row.nudge ?? null,
+        reaction: row.reaction ?? null,
       });
+      afterNote = false;
       continue;
     }
     let turn = turns[turns.length - 1];
-    if (!turn || turn.role !== "assistant") {
-      turn = { id: row.id, role: "assistant", text: "", at: row.at, steps: [], approvals: [], error: null, scheduled: false, attachments: [], nextSteps: [], nudge: null };
+    if (!turn || turn.role !== "assistant" || afterNote) {
+      turn = {
+        id: row.id,
+        role: "assistant",
+        text: "",
+        at: row.at,
+        steps: [],
+        approvals: [],
+        error: null,
+        scheduled: false,
+        attachments: [],
+        nextSteps: [],
+        nudge: null,
+        reaction: null,
+      };
       turns.push(turn);
+      afterNote = false;
+    }
+    if (row.reaction) {
+      turn.reaction = row.reaction;
     }
     if (row.role === "assistant") {
       const text = textOf(row.content);
@@ -1014,12 +1142,20 @@ export function toTurns(rows: readonly StoredMessage[], approvals: readonly Stor
       turn.error = row.error;
     }
   }
+  // RyanBot chose to say nothing about a reaction: nothing to show unless it did or asked something along the way.
+  const silent = new Set<AssistantTurn>();
   for (const turn of turns) {
     if (turn.role === "assistant") {
       Object.assign(turn, splitNextSteps(turn.text));
+      if (NO_REPLY.test(turn.text)) {
+        turn.text = "";
+        silent.add(turn);
+      } else {
+        turn.text = turn.text.replace(TRAILING_NO_REPLY, "").trimEnd();
+      }
     }
   }
-  return turns;
+  return turns.filter((turn) => !silent.has(turn) || turn.steps.length > 0 || turn.approvals.length > 0 || turn.error !== null);
 }
 
 /**
@@ -1056,6 +1192,33 @@ export function splitNextSteps(text: string): { text: string; nextSteps: string[
 function toAttachment(block: ContentBlock): AssistantAttachment {
   const kind = block.kind === "image" || block.kind === "pdf" ? block.kind : "text";
   return { file: String(block.file), name: String(block.name), mediaType: String(block.mediaType), kind, size: Number(block.size) || 0 };
+}
+
+/**
+ * Tells RyanBot that Ryan reacted to one of its replies, quoting the start of it, and how to take it.
+ * @param emoji The reaction.
+ * @param replyText The reply's words.
+ * @returns The note.
+ */
+export function reactionNote(emoji: string, replyText: string): string {
+  const flat = replyText.replace(/\s+/g, " ").trim();
+  const quote = flat.length > MAX_REACTION_QUOTE_CHARS ? `${flat.slice(0, MAX_REACTION_QUOTE_CHARS - 1)}…` : flat;
+  return [
+    `[Ryan reacted ${emoji} to your message: "${quote}"]`,
+    "This is an emoji reaction, not a message. Take it as he means it: 👍 ❤️ 🔥 are approval, 😂 is amusement, 🤔 is doubt or a question, 👎 means something was wrong or unhelpful.",
+    `If a few words help (a 👎 or 🤔 usually deserves a short "what should I change?" or a fix), reply briefly. You may react back to his message with mcp__${SERVER_NAME}__${REACT_TOOL} instead of, or as well as, words. If nothing is worth saying, answer with exactly ${NO_REPLY_WORD} and nothing else.`,
+  ].join("\n");
+}
+
+/**
+ * Whether text is a single emoji (one character as you'd see it, such as 👍, ❤️ or 👍🏽), so a reaction can't carry words.
+ * @param text The text, trimmed.
+ * @returns Whether it is.
+ */
+export function isOneEmoji(text: string): boolean {
+  const characters = [...new Intl.Segmenter("en", { granularity: "grapheme" }).segment(text)];
+  // The longest real emoji (a family or a flag with modifiers) is well under 16 UTF-16 units; this stops a pile of combining marks.
+  return text.length <= MAX_EMOJI_LENGTH && characters.length === 1 && /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(text);
 }
 
 /**

@@ -82,7 +82,15 @@ export interface AssistantTurn {
   nextSteps: string[];
   /** For a message you sent while RyanBot was answering: whether it has read it yet; null otherwise. */
   nudge: NudgeState | null;
+  /** The emoji the other side reacted with: yours on a reply, RyanBot's on your message; null when none. */
+  reaction: string | null;
 }
+
+/** The reactions you can leave on one of RyanBot's replies. */
+export const REACTIONS = ["👍", "🔥", "👎", "❤️", "😂", "🤔"] as const;
+
+/** One of the reactions you can leave. */
+export type Reaction = (typeof REACTIONS)[number];
 
 /** A message sent while RyanBot was answering: waiting to be read, or read. */
 export type NudgeState = "waiting" | "read";
@@ -93,6 +101,8 @@ export interface AssistantThread {
   turns: AssistantTurn[];
   /** Whether RyanBot is still working on a reply. */
   busy: boolean;
+  /** Whether RyanBot is thinking about a reaction you just left and hasn't written anything yet. */
+  answeringReaction?: boolean;
 }
 
 /** How often a recurring task runs. */
