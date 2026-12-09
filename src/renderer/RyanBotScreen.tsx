@@ -17,6 +17,9 @@ import {
   type AssistantTask,
   type AssistantThread,
   type AssistantTurn,
+  type AssistantModel,
+  ASSISTANT_MODEL_LABELS,
+  ASSISTANT_MODELS,
   describeSchedule,
   MAX_ASSISTANT_MESSAGE_CHARS,
   REACTIONS,
@@ -257,10 +260,16 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
         )}
         {/* A scheduled task's chat follows the chat that set it up, so its own switch would do nothing. */}
         {thread !== null && !missing && thread.conversation.taskId === null && (
-          <YoloSwitch
-            on={thread.conversation.yolo}
-            onChange={(yolo) => attempt(() => window.timeCenter.setAssistantYolo(thread.conversation.id, yolo).then(loadLists))}
-          />
+          <div className="ryanbot-chat-settings">
+            <ModelPicker
+              model={thread.conversation.model}
+              onChange={(model) => attempt(() => window.timeCenter.setAssistantModel(thread.conversation.id, model).then(loadLists))}
+            />
+            <YoloSwitch
+              on={thread.conversation.yolo}
+              onChange={(yolo) => attempt(() => window.timeCenter.setAssistantYolo(thread.conversation.id, yolo).then(loadLists))}
+            />
+          </div>
         )}
         <Composer
           key={conversationId ?? "new"}
@@ -294,6 +303,26 @@ function YoloSwitch({ on, onChange }: { on: boolean; onChange: (on: boolean) => 
           ? "on: works like QbDCode — does everything without asking, except wiping folders, git commit or push, sudo, download-and-run, sending secrets off the Mac, and reading .env or key files."
           : "off: asks before each command or edit."}
       </span>
+    </label>
+  );
+}
+
+/**
+ * The menu that picks which Claude model writes this chat's replies (the latest of each). New chats start on Opus.
+ * @param props.model The chat's model.
+ * @param props.onChange Called with the model picked.
+ */
+function ModelPicker({ model, onChange }: { model: AssistantModel; onChange: (model: AssistantModel) => void }) {
+  return (
+    <label className="ryanbot-model" title="Which Claude model answers in this chat. It applies from the next reply.">
+      <span className="ryanbot-model-label">Model</span>
+      <select value={model} onChange={(event) => onChange(event.target.value as AssistantModel)}>
+        {ASSISTANT_MODELS.map((choice) => (
+          <option key={choice} value={choice}>
+            {ASSISTANT_MODEL_LABELS[choice]}
+          </option>
+        ))}
+      </select>
     </label>
   );
 }
@@ -407,10 +436,17 @@ function Turn({
           <SentAttachments attachments={turn.attachments} onError={onError} />
           {/* The same Markdown as RyanBot's replies, so a pasted list or bold label reads the way it was copied. */}
           {turn.text !== "" && <ReplyText text={turn.text} />}
-          {turn.reaction && (
-            <span className="ryanbot-reaction-badge" role="img" title={`${name} reacted ${turn.reaction}`} aria-label={`${name} reacted ${turn.reaction}`}>
+          {turn.reaction ? (
+            <span key={turn.reaction} className="ryanbot-reaction-badge" role="img" title={`${name} reacted ${turn.reaction}`} aria-label={`${name} reacted ${turn.reaction}`}>
               {turn.reaction}
             </span>
+          ) : (
+            // A message sent mid-reply gets a 👍 once RyanBot has read it, unless it picked an emoji of its own.
+            turn.nudge === "read" && (
+              <span key="read" className="ryanbot-reaction-badge" role="img" title={`${name} read this`} aria-label={`${name} read this`}>
+                👍
+              </span>
+            )
           )}
         </div>
         {turn.nudge && <NudgeState state={turn.nudge} busy={busy} />}
@@ -518,7 +554,8 @@ function ReactionBar({ conversationId, turn, onError }: { conversationId: number
 function NudgeState({ state, busy }: { state: "waiting" | "read"; busy: boolean }) {
   const name = useBotName();
   if (state === "read") {
-    return <div className="ryanbot-nudge read">✓ {name} read this</div>;
+    // Shown as a 👍 on the bubble instead (Ryan, 2026-12-09: "a thumbs up would be better").
+    return null;
   }
   if (busy) {
     return (

@@ -242,4 +242,37 @@ describe("AssistantStore", () => {
     expect(assistant.yoloFor(runs)).toBe(false);
     expect(assistant.yoloFor(9999)).toBe(false);
   });
+
+  it("should start every chat on Opus and keep the model picked for it", () => {
+    const id = assistant.createConversation("Chat", NOW);
+    expect(assistant.getConversation(id)?.model).toBe("opus");
+    expect(assistant.modelFor(id)).toBe("opus");
+
+    assistant.setModel(id, "haiku");
+    expect(assistant.getConversation(id)?.model).toBe("haiku");
+    expect(assistant.modelFor(id)).toBe("haiku");
+    expect(assistant.listConversations(10)[0].model).toBe("haiku");
+  });
+
+  it("should run a task's conversation on the model of the chat that set it up, and on Opus once that chat is gone", () => {
+    const origin = assistant.createConversation("Where I asked", NOW);
+    const taskId = assistant.addTask({ title: "Daily", prompt: "Sum up", schedule: DAILY }, NOW, NOW);
+    const runs = assistant.createConversation("Daily", NOW, taskId);
+    assistant.setTaskOrigin(taskId, origin);
+
+    assistant.setModel(origin, "sonnet");
+    assistant.setModel(runs, "haiku");
+    expect(assistant.modelFor(runs)).toBe("sonnet");
+
+    assistant.deleteConversation(origin);
+    expect(assistant.modelFor(runs)).toBe("opus");
+    expect(assistant.modelFor(9999)).toBe("opus");
+  });
+
+  it("should read a model this version doesn't know as Opus", () => {
+    const id = assistant.createConversation("Chat", NOW);
+    store.db.prepare("UPDATE assistant_conversations SET model = 'gpt' WHERE id = ?").run(id);
+    expect(assistant.getConversation(id)?.model).toBe("opus");
+    expect(assistant.modelFor(id)).toBe("opus");
+  });
 });

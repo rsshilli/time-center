@@ -162,6 +162,19 @@ describe("RyanBot", () => {
     store.close();
   });
 
+  it("should answer on Opus until Ryan picks another model for the chat, then use that one", async () => {
+    scripts.push(say("Hello."), say("Hi again."));
+    const sent = bot.send(null, "Hi");
+    await sent.done;
+    expect(requests[0].model).toBe("opus");
+
+    bot.setModel(sent.conversationId, "fable");
+    await bot.send(sent.conversationId, "And now?").done;
+    expect(requests[1].model).toBe("fable");
+    expect(bot.thread(sent.conversationId)?.conversation.model).toBe("fable");
+    expect(() => bot.setModel(9999, "haiku")).toThrow("That chat is gone.");
+  });
+
   it("should go by the name chosen in Settings, run in its workspace and read its workspace files", async () => {
     botName = "Jeeves";
     scripts.push(say("Hello."));
@@ -563,6 +576,49 @@ describe("RyanBot", () => {
     expect(turns.find((turn) => turn.text === "Ship it")?.reaction).toBeNull();
     expect(turns.find((turn) => turn.text === "Ship it now")?.reaction).toBe("🎉");
     expect(JSON.stringify(assistant.listMessages(sent.conversationId))).toContain("Give one emoji");
+  });
+
+  it("should put a <react> tag's emoji on your message at once and never show the tag", async () => {
+    let seen: string | null | undefined;
+    scripts.push(async (request) => {
+      request.onEvent({ type: "assistant", content: [{ type: "text", text: "<react>🐶</react>Woof! Walk booked for 5." }] });
+      // Mid-reply, the badge is already there.
+      seen = bot.thread(1)!.turns.find((turn) => turn.text === "Book Fido's walk")?.reaction;
+      return { text: "<react>🐶</react>Woof! Walk booked for 5." };
+    });
+
+    const sent = bot.send(null, "Book Fido's walk");
+    await sent.done;
+
+    expect(seen).toBe("🐶");
+    const turns = bot.thread(sent.conversationId)!.turns;
+    expect(turns[0].reaction).toBe("🐶");
+    expect(turns[1].text).toBe("Woof! Walk booked for 5.");
+    expect(JSON.stringify(turns[1].parts)).not.toContain("<react>");
+  });
+
+  it("should hide a reply that was only a reaction, and ignore a tag that isn't one emoji", async () => {
+    scripts.push(say("<react>🙏</react>"));
+    const thanks = bot.send(null, "Thanks!");
+    await thanks.done;
+    const conversationId = thanks.conversationId;
+    expect(bot.thread(conversationId)!.turns).toHaveLength(1);
+    expect(bot.thread(conversationId)!.turns[0].reaction).toBe("🙏");
+
+    scripts.push(say("<react>party time</react>Done."));
+    await bot.send(conversationId, "Ship it").done;
+    const turns = bot.thread(conversationId)!.turns;
+    expect(turns.at(-2)!.reaction).toBeNull();
+    expect(turns.at(-1)!.text).toBe("Done.");
+  });
+
+  it("should ignore a <react> tag in a scheduled run", async () => {
+    const { conversationId } = await answered("Ship it", "Shipped.");
+    scripts.push(say("<react>🎉</react>Summary done."));
+
+    await bot.send(conversationId, "Sum up my day", { scheduled: true }).done;
+
+    expect(bot.thread(conversationId)!.turns.find((turn) => turn.text === "Ship it")?.reaction).toBeNull();
   });
 
   it("should refuse a reaction from a scheduled run, leaving Ryan's older messages alone", async () => {

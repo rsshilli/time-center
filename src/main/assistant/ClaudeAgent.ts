@@ -41,6 +41,8 @@ export interface AgentRequest {
   content: ContentBlock[];
   /** The Claude Code session to carry on, or null for a new one. */
   resume: string | null;
+  /** The model, as `claude --model` takes it (an alias such as "opus"); Opus when left out. */
+  model?: string;
   /** The folder Claude Code runs in. */
   cwd: string;
   /** MCP servers besides the ones Claude Code loads itself, by name. */
@@ -144,7 +146,7 @@ export function agentArgs(request: AgentRequest, mcpConfigPath: string): string[
   return [
     "-p",
     "--model",
-    "opus",
+    request.model ?? "opus",
     "--output-format",
     "stream-json",
     "--verbose",

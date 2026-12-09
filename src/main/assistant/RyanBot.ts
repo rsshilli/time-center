@@ -5,6 +5,7 @@ import {
   type AssistantPart,
   type AssistantStep,
   type AssistantThread,
+  type AssistantModel,
   type AssistantTurn,
   CONVERSATIONS_SHOWN,
   MAX_ASSISTANT_MESSAGE_CHARS,
@@ -90,6 +91,13 @@ const NO_REPLY = new RegExp(`^\\s*${NO_REPLY_WORD}\\.?\\s*$`);
 
 /** The longest emoji RyanBot may react with, in UTF-16 units. */
 const MAX_EMOJI_LENGTH = 16;
+
+/**
+ * How RyanBot reacts to your message without a tool call: `<react>🐶</react>` in its reply. The emoji lands on your
+ * message as soon as that part of the reply arrives, and the tag is never shown. (Time Center's tools sit behind
+ * ToolSearch, so a tool call cost a search first, and RyanBot never reacted at all.)
+ */
+const REACT_TAG = /<react>\s*([^<]{0,32}?)\s*<\/react>/g;
 
 /** A NO_REPLY paragraph at the end of a reply that said other things first (spaces or a full stop allowed). */
 const TRAILING_NO_REPLY = new RegExp(`(?:^|\\n\\n)\\s*${NO_REPLY_WORD}\\.?\\s*$`);
@@ -364,6 +372,20 @@ export class RyanBot {
   }
 
   /**
+   * Picks the Claude model a chat runs on. It applies from the next reply (and to recurring tasks this chat set up);
+   * a reply already running finishes on the model it started with.
+   * @param conversationId The conversation.
+   * @param model The model.
+   */
+  setModel(conversationId: number, model: AssistantModel): void {
+    if (!this.deps.store.getConversation(conversationId)) {
+      throw new Error("That chat is gone.");
+    }
+    this.deps.store.setModel(conversationId, model);
+    this.deps.onChange(conversationId);
+  }
+
+  /**
    * Pins a chat to the top of the list, or unpins it.
    * @param conversationId The conversation.
    * @param pinned Whether it stays at the top.
@@ -604,6 +626,7 @@ export class RyanBot {
           }
         },
         resume,
+        model: this.deps.store.modelFor(id),
         cwd: workspace.dir,
         mcpServers: { [SERVER_NAME]: opening.config },
         allowedTools: READ_TOOLS,
@@ -655,6 +678,10 @@ export class RyanBot {
     if (event.type === "assistant") {
       const id = store.addMessage(turn.conversationId, "assistant", event.content, this.deps.now());
       turn.lastAssistantId = id;
+      for (const emoji of reactionsIn(event.content)) {
+        // A tag that isn't one emoji, or one in a scheduled run, is just dropped; the reply carries on.
+        this.reactBack(turn, emoji);
+      }
       for (const block of event.content) {
         if (block.type === "tool_use") {
           turn.toolUses.set(String(block.id), { messageId: id, name: String(block.name), input: objectOf(block.input) });
@@ -925,7 +952,9 @@ export function systemPrompt(now: number, name: string, dir: string, todayNotes:
     "",
     "## How to answer",
     "Answer briefly, in plain words, like a capable colleague. You may use **bold**, `code` and lists with \"- \"; no headings or tables. Name TODOs by their text, not only their #id.",
-    `Ryan can react to your replies with an emoji; you're told when he does. You can react to his messages too, with ${REACT_TOOL}, when an emoji says it better than words (a 👍 for "got it, doing it" is fine); don't overdo it.`,
+    `Ryan can react to your replies with an emoji; you're told when he does.`,
+    "## React to his messages",
+    "Ryan loves it when you react to his messages, like a friend in a chat app. Start most replies with one emoji reaction tag, e.g. `<react>🐶</react>`: it lands on his message the moment your reply arrives and is never shown as text. Pick the emoji that fits the moment, and have fun with it: 🐶 when his dog comes up, 🚀 for a launch, 🔥 for a win, 😂 for a joke, 🙏 for thanks, 🫡 for an order, 👀 when you're about to dig in, 🎉 for good news, ☕ for an early start, 🤯 for a wild find. Be specific over generic (a 🐛 for a bug beats another 👍), and vary them; don't use the same one twice in a row. Skip it when the news is bad or the moment is serious. A reply can be only the tag when an emoji says it all. `<react></react>` takes your reaction off.",
     "## Offer the next step",
     "Before you finish, think about what Ryan would most likely do next with what you just found, and offer to do it for him. When there's an obvious next step (send someone a note, add a TODO, set a reminder, open a ticket, run the fix), end your reply with 2 to 4 options, each a short instruction in Ryan's voice, as the very last thing:",
     `${NEXT_STEPS_OPEN}\n- Send Truman a note about using sync\n- Draft the note to Truman for me to review first\n- I'll handle telling Truman\n${NEXT_STEPS_CLOSE}`,
@@ -1088,6 +1117,8 @@ export function toolResultText(content: unknown): string {
  */
 export function toTurns(rows: readonly StoredMessage[], approvals: readonly StoredApproval[]): AssistantTurn[] {
   const turns: AssistantTurn[] = [];
+  // Replies that said something only with a <react> tag: hidden like NO_REPLY, since the emoji is on your message.
+  const reacted = new Set<AssistantTurn>();
   // A note telling RyanBot about a reaction isn't shown, but what answers it is a turn of its own (unless it went in
   // as a nudge, in the middle of a reply).
   let afterNote = false;
@@ -1142,6 +1173,9 @@ export function toTurns(rows: readonly StoredMessage[], approvals: readonly Stor
     }
     if (row.role === "assistant") {
       const text = textOf(row.content);
+      if (reactionsIn(row.content).length > 0) {
+        reacted.add(turn);
+      }
       turn.text = [turn.text, text].filter((part) => part !== "").join("\n\n");
       addPart(turn.parts, { kind: "text", text });
       for (const approval of approvals.filter((approval) => approval.messageId === row.id).map(publicApproval)) {
@@ -1161,7 +1195,7 @@ export function toTurns(rows: readonly StoredMessage[], approvals: readonly Stor
   for (const turn of turns) {
     if (turn.role === "assistant") {
       Object.assign(turn, splitNextSteps(turn.text));
-      if (NO_REPLY.test(turn.text)) {
+      if (NO_REPLY.test(turn.text) || (reacted.has(turn) && turn.text.trim() === "")) {
         turn.text = "";
         silent.add(turn);
       } else {
@@ -1275,7 +1309,7 @@ export function reactionNote(emoji: string, replyText: string): string {
   return [
     `[Ryan reacted ${emoji} to your message: "${quote}"]`,
     "This is an emoji reaction, not a message. Take it as he means it: 👍 ❤️ 🔥 are approval, 😂 is amusement, 🤔 is doubt or a question, 👎 means something was wrong or unhelpful.",
-    `If a few words help (a 👎 or 🤔 usually deserves a short "what should I change?" or a fix), reply briefly. You may react back to his message with mcp__${SERVER_NAME}__${REACT_TOOL} instead of, or as well as, words. If nothing is worth saying, answer with exactly ${NO_REPLY_WORD} and nothing else.`,
+    `If a few words help (a 👎 or 🤔 usually deserves a short "what should I change?" or a fix), reply briefly. You may react back to his last message with a tag like <react>😄</react>, instead of or as well as words. If nothing is worth saying, answer with exactly ${NO_REPLY_WORD} and nothing else.`,
   ].join("\n");
 }
 
@@ -1315,9 +1349,20 @@ export function approvalNote(approvals: readonly StoredApproval[]): string {
 function textOf(content: readonly ContentBlock[]): string {
   return content
     .filter((block) => block.type === "text")
-    .map((block) => String(block.text).trim())
+    .map((block) => String(block.text).replace(REACT_TAG, "").trim())
     .filter((text) => text !== "")
     .join("\n\n");
+}
+
+/**
+ * The emoji RyanBot reacted with in a message, from its `<react>…</react>` tags, in order (empty means "take it off").
+ * @param content The message's blocks.
+ * @returns The emoji.
+ */
+export function reactionsIn(content: readonly ContentBlock[]): string[] {
+  return content
+    .filter((block) => block.type === "text")
+    .flatMap((block) => [...String(block.text).matchAll(REACT_TAG)].map((match) => match[1]));
 }
 
 /**

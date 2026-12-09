@@ -1,5 +1,5 @@
 import { ipcMain } from "electron";
-import { assertSchedule, nextRunTime } from "../../shared/assistant";
+import { assertAssistantModel, assertSchedule, nextRunTime } from "../../shared/assistant";
 import { ATTACHMENT_FILE, assertNewAttachments } from "../../shared/attachments";
 import { BOT_NAME_SETTING, assertBotName, readBotName } from "../../shared/botName";
 import { IPC } from "../../shared/ipc";
@@ -56,6 +56,7 @@ export function registerAssistantIpc(deps: AssistantIpcDependencies): void {
   });
   ipcMain.handle(IPC.deleteAssistantConversation, (_event, id: unknown) => bot.delete(assertRowId(id)));
   ipcMain.handle(IPC.setAssistantYolo, (_event, id: unknown, yolo: unknown) => bot.setYolo(assertRowId(id), yolo === true));
+  ipcMain.handle(IPC.setAssistantModel, (_event, id: unknown, model: unknown) => bot.setModel(assertRowId(id), assertAssistantModel(model)));
   ipcMain.handle(IPC.setAssistantPinned, (_event, id: unknown, pinned: unknown) => bot.setPinned(assertRowId(id), pinned === true));
   ipcMain.handle(IPC.reactToAssistantMessage, (_event, id: unknown, messageId: unknown, emoji: unknown) =>
     bot.react(assertRowId(id), assertRowId(messageId), emoji),

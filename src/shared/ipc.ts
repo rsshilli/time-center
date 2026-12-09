@@ -1,5 +1,5 @@
 import type { NewAttachment } from "./attachments";
-import type { AssistantConversation, AssistantTask, AssistantThread } from "./assistant";
+import type { AssistantConversation, AssistantModel, AssistantTask, AssistantThread } from "./assistant";
 import type { AudioDevices } from "./audio";
 import type { ChatAsk, ChatTicket } from "./chatMessage";
 
@@ -720,6 +720,7 @@ export const IPC = {
   sendAssistantMessage: "assistant:send",
   deleteAssistantConversation: "assistant:delete",
   setAssistantYolo: "assistant:set-yolo",
+  setAssistantModel: "assistant:set-model",
   setAssistantPinned: "assistant:set-pinned",
   reactToAssistantMessage: "assistant:react",
   undoAssistantStep: "assistant:undo",
@@ -895,6 +896,8 @@ export interface TimeCenterApi {
   deleteAssistantConversation(conversationId: number): Promise<void>;
   /** Switches YOLO for a chat: RyanBot runs everything without asking except what other people would see. */
   setAssistantYolo(conversationId: number, yolo: boolean): Promise<void>;
+  /** Picks the Claude model a chat runs on (opus, fable, sonnet or haiku). */
+  setAssistantModel(conversationId: number, model: AssistantModel): Promise<void>;
   /** Pins a chat to the top of RyanBot's list, or unpins it. */
   setAssistantPinned(conversationId: number, pinned: boolean): Promise<void>;
   /** Reacts to one of RyanBot's replies with an emoji (null takes yours off); RyanBot is told about a new one. */

@@ -21,6 +21,38 @@ export interface AssistantConversation {
   yolo: boolean;
   /** Kept at the top of the list. */
   pinned: boolean;
+  /** The Claude model that writes its replies. */
+  model: AssistantModel;
+}
+
+/** The Claude models a chat can run on, by the alias `claude --model` takes for the latest of each, strongest first. */
+export const ASSISTANT_MODELS = ["fable", "opus", "sonnet", "haiku"] as const;
+
+/** One of ASSISTANT_MODELS. */
+export type AssistantModel = (typeof ASSISTANT_MODELS)[number];
+
+/** What every new chat runs on. */
+export const DEFAULT_ASSISTANT_MODEL: AssistantModel = "opus";
+
+/** The name shown for each model, with a hint at what it is for. */
+export const ASSISTANT_MODEL_LABELS: Record<AssistantModel, string> = {
+  opus: "Opus",
+  fable: "Fable",
+  sonnet: "Sonnet",
+  haiku: "Haiku",
+};
+
+/**
+ * Reads a model sent over IPC or stored in the database.
+ * @param value The value.
+ * @returns It, when it is one of ASSISTANT_MODELS.
+ * @throws When it is anything else.
+ */
+export function assertAssistantModel(value: unknown): AssistantModel {
+  if (typeof value === "string" && (ASSISTANT_MODELS as readonly string[]).includes(value)) {
+    return value as AssistantModel;
+  }
+  throw new Error("That isn't a model RyanBot can use.");
 }
 
 /** Something RyanBot did while answering, shown as a line under its reply. */

@@ -217,6 +217,13 @@ describe.skipIf(process.env.RYANBOT_LIVE !== "1")("RyanBot live", () => {
       expect([...afterLaugh, ...afterDown, ...afterAsk].some((turn) => turn.text.includes("NO_REPLY"))).toBe(false);
       expect(afterDown.filter((turn) => turn.role === "assistant").length).toBeGreaterThan(afterLaugh.filter((turn) => turn.role === "assistant").length);
       expect(afterAsk.filter((turn) => turn.role === "user").at(-1)?.reaction).toBe("👍");
+
+      // Unprompted: nothing asks for a reaction, yet one should land, and the tag should never show as text.
+      await bot.send(id, "My dog Biscuit finally learned to roll over today! Anyway, what's 12 times 12?").done;
+      const afterDog = bot.thread(id)!.turns;
+      console.log("AFTER DOG:", afterDog.slice(-2).map((turn) => `${turn.role}: ${turn.text} [${turn.reaction}]`));
+      expect(afterDog.filter((turn) => turn.role === "user").at(-1)?.reaction).toBeTruthy();
+      expect(afterDog.some((turn) => turn.text.includes("<react"))).toBe(false);
     } finally {
       mcp.close();
       store.close();

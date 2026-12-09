@@ -188,6 +188,11 @@ describe("ClaudeAgent", () => {
 });
 
 describe("agentArgs", () => {
+  it("should run the model the chat picked", () => {
+    const args = agentArgs(request({ model: "haiku" }), "/tmp/ryanbot-mcp-x/mcp.json");
+    expect(args[args.indexOf("--model") + 1]).toBe("haiku");
+  });
+
   it("should run Opus in streamed JSON with Time Center's permission check, the tool lists and the session", () => {
     const args = agentArgs(request({ resume: "s1" }), "/tmp/ryanbot-mcp-x/mcp.json");
     const after = (flag: string) => args[args.indexOf(flag) + 1];

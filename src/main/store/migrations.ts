@@ -385,4 +385,9 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE assistant_messages ADD COLUMN reaction TEXT;
   ALTER TABLE assistant_messages ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
   `,
+  `
+  -- The Claude model a chat runs on (opus, fable, sonnet or haiku: claude --model's aliases for the latest of each).
+  -- A scheduled task's chat follows the chat that set it up.
+  ALTER TABLE assistant_conversations ADD COLUMN model TEXT NOT NULL DEFAULT 'opus';
+  `,
 ];

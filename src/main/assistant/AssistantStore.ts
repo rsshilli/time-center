@@ -1,12 +1,15 @@
 import type { DatabaseSync } from "node:sqlite";
-import type {
-  ApprovalKind,
-  ApprovalState,
-  AssistantApproval,
-  AssistantConversation,
-  AssistantTask,
-  NudgeState,
-  TaskSchedule,
+import {
+  type ApprovalKind,
+  type ApprovalState,
+  type AssistantApproval,
+  type AssistantConversation,
+  type AssistantModel,
+  type AssistantTask,
+  ASSISTANT_MODELS,
+  DEFAULT_ASSISTANT_MODEL,
+  type NudgeState,
+  type TaskSchedule,
 } from "../../shared/assistant";
 
 /** How to take back a change RyanBot made to your TODOs or scheduled tasks. */
@@ -161,6 +164,34 @@ export class AssistantStore {
       return false;
     }
     return row.task_id === null ? row.own === 1 : row.origin === 1;
+  }
+
+  /**
+   * Picks the Claude model a chat runs on.
+   * @param id The conversation.
+   * @param model The model.
+   */
+  setModel(id: number, model: AssistantModel): void {
+    this.db.prepare("UPDATE assistant_conversations SET model = ? WHERE id = ?").run(model, id);
+  }
+
+  /**
+   * The model a reply in this conversation runs on. A recurring task's conversation follows the chat that set the
+   * task up; one with no such chat left, or a value this version doesn't know, gets the default.
+   * @param id The conversation the reply is in.
+   * @returns The model.
+   */
+  modelFor(id: number): AssistantModel {
+    const row = this.db
+      .prepare(
+        `SELECT c.model AS own, c.task_id AS task_id, origin.model AS origin
+           FROM assistant_conversations c
+           LEFT JOIN assistant_tasks t ON t.id = c.task_id
+           LEFT JOIN assistant_conversations origin ON origin.id = t.origin_conversation_id
+          WHERE c.id = ?`,
+      )
+      .get(id) as { own: string; task_id: number | null; origin: string | null } | undefined;
+    return modelOrDefault(row ? (row.task_id === null ? row.own : row.origin) : null);
   }
 
   /**
@@ -497,7 +528,17 @@ function toConversation(row: Record<string, unknown>): AssistantConversation {
     taskId: row.task_id === null ? null : Number(row.task_id),
     yolo: Number(row.yolo) === 1,
     pinned: Number(row.pinned) === 1,
+    model: modelOrDefault(row.model),
   };
+}
+
+/**
+ * A stored model, or the default when it is missing or one this version doesn't know.
+ * @param value The stored value.
+ * @returns The model.
+ */
+function modelOrDefault(value: unknown): AssistantModel {
+  return (ASSISTANT_MODELS as readonly unknown[]).includes(value) ? (value as AssistantModel) : DEFAULT_ASSISTANT_MODEL;
 }
 
 /**

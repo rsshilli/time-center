@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { assertSchedule, describeSchedule, nextRunTime, titleFrom, type TaskSchedule } from "../../src/shared/assistant";
+import {
+  ASSISTANT_MODELS,
+  assertAssistantModel,
+  assertSchedule,
+  DEFAULT_ASSISTANT_MODEL,
+  describeSchedule,
+  nextRunTime,
+  titleFrom,
+  type TaskSchedule,
+} from "../../src/shared/assistant";
 
 /** A Monday, 2026-11-30, 10:00 local. */
 const MONDAY_10 = new Date(2026, 10, 30, 10).getTime();
@@ -77,5 +86,20 @@ describe("titleFrom", () => {
     expect(titleFrom("x".repeat(200))).toHaveLength(140);
     expect(titleFrom("x".repeat(200)).endsWith("…")).toBe(true);
     expect(titleFrom("   ")).toBe("New chat");
+  });
+});
+
+describe("ASSISTANT_MODELS", () => {
+  it("should list the models strongest first, with Opus still the default", () => {
+    expect(ASSISTANT_MODELS).toEqual(["fable", "opus", "sonnet", "haiku"]);
+    expect(DEFAULT_ASSISTANT_MODEL).toBe("opus");
+  });
+});
+
+describe("assertAssistantModel", () => {
+  it("should accept the four models and refuse anything else", () => {
+    expect(assertAssistantModel("fable")).toBe("fable");
+    expect(() => assertAssistantModel("gpt")).toThrow("That isn't a model RyanBot can use.");
+    expect(() => assertAssistantModel(null)).toThrow();
   });
 });

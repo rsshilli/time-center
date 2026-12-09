@@ -2533,11 +2533,50 @@ button.sprint-status.doing {
 }
 
 /* The YOLO switch above the message box; amber while on, so a YOLO chat never looks like a careful one. */
+/* The model menu and the YOLO switch, side by side above the message box. */
+.ryanbot-chat-settings {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 8px;
+}
+
+.ryanbot-model {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--panel, #f6f6f8);
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ryanbot-model-label {
+  font-weight: 600;
+}
+
+.ryanbot-model select {
+  font: inherit;
+  color: var(--text, inherit);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+
+.ryanbot-model select:focus-visible {
+  outline: 2px solid var(--accent, #4a7cff);
+  outline-offset: 1px;
+}
+
 .ryanbot-yolo {
   display: flex;
+  flex: 1;
   align-items: center;
   gap: 10px;
-  margin: 0 0 8px;
   padding: 6px 10px;
   border-radius: 10px;
   font-size: 13px;
@@ -2646,15 +2685,61 @@ button.sprint-status.doing {
 
 .ryanbot-reaction-badge {
   position: absolute;
-  left: -10px;
-  bottom: -10px;
-  padding: 1px 5px;
+  left: -12px;
+  bottom: -12px;
+  padding: 2px 6px;
   border-radius: 999px;
   background: var(--panel, #fff);
   border: 1px solid var(--line);
-  font-size: 13px;
-  line-height: 18px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+  font-size: 16px;
+  line-height: 20px;
   white-space: nowrap;
+  cursor: default;
+  transform-origin: 50% 80%;
+  /* Bounces in when RyanBot reacts (the element is re-made for each new emoji, so a change bounces too). */
+  animation: ryanbot-reaction-pop 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.ryanbot-reaction-badge:hover {
+  animation: ryanbot-reaction-wiggle 0.5s ease-in-out;
+}
+
+@keyframes ryanbot-reaction-pop {
+  0% {
+    transform: scale(0) rotate(-30deg);
+    opacity: 0;
+  }
+  55% {
+    transform: scale(1.5) rotate(12deg);
+    opacity: 1;
+  }
+  80% {
+    transform: scale(0.9) rotate(-6deg);
+  }
+  100% {
+    transform: scale(1) rotate(0);
+  }
+}
+
+@keyframes ryanbot-reaction-wiggle {
+  0%,
+  100% {
+    transform: rotate(0) scale(1);
+  }
+  25% {
+    transform: rotate(-14deg) scale(1.2);
+  }
+  75% {
+    transform: rotate(14deg) scale(1.2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ryanbot-reaction-badge,
+  .ryanbot-reaction-badge:hover {
+    animation: none;
+  }
 }
 
 /* Reactions under a reply: the picked one always shows; the rest show on hover or keyboard focus. */
@@ -2710,9 +2795,6 @@ button.sprint-status.doing {
   animation: ryanbot-nudge-pulse 1.6s ease-in-out infinite;
 }
 
-.ryanbot-nudge.read {
-  color: var(--ok);
-}
 
 @keyframes ryanbot-nudge-pulse {
   50% {
