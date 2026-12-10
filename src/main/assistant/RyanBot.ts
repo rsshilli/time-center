@@ -9,6 +9,7 @@ import {
   type AssistantTurn,
   CONVERSATIONS_SHOWN,
   MAX_ASSISTANT_MESSAGE_CHARS,
+  MAX_TITLE_CHARS,
   nextRunTime,
   REACTIONS,
   titleFrom,
@@ -67,6 +68,8 @@ export interface RyanBotDeps {
   alwaysCommands?: Pick<AlwaysCommands, "list" | "add">;
   /** Loads QbDCode's guard for YOLO; the installed one when left out (tests pass their own or none). */
   qbdcodeGuard?: () => QbdcodeGuard | null;
+  /** Gives a chat a short name from its first message (Haiku, see chatTitler.ts); chats keep their first line when left out. */
+  nameChat?: (firstMessage: string) => Promise<string | null>;
 }
 
 /** A message being answered: its conversation, and the reply once it's finished. */
@@ -185,6 +188,9 @@ export class RyanBot {
     }
     const title = text.trim() === "" ? titleFrom(attachments[0].name) : titleFrom(text);
     const id = conversationId ?? store.createConversation(title, this.deps.now(), options.taskId ?? null);
+    if (conversationId === null && options.taskId === undefined) {
+      void this.giveShortName(id, text);
+    }
     const content: ContentBlock[] = [];
     if (text.trim() !== "") {
       content.push({ type: "text", text: text.trim() });
@@ -369,6 +375,74 @@ export class RyanBot {
     }
     this.deps.store.setYolo(conversationId, yolo);
     this.deps.onChange(conversationId);
+  }
+
+  /**
+   * Renames a chat by hand; Haiku never renames it after this.
+   * @param conversationId The conversation.
+   * @param title The new name, from the window.
+   * @throws When the name is empty, too long or not text, or the chat is gone.
+   */
+  rename(conversationId: number, title: unknown): void {
+    if (typeof title !== "string" || title.trim() === "" || title.trim().length > MAX_TITLE_CHARS) {
+      throw new Error(`Give the chat a name of up to ${MAX_TITLE_CHARS} characters.`);
+    }
+    if (!this.deps.store.getConversation(conversationId)) {
+      throw new Error("That chat is gone.");
+    }
+    // Zero-width and text-direction characters could make a name look empty or read backwards.
+    const clean = title.replace(/[​-‏‪-‮⁠-⁩﻿]/g, "").trim().replace(/\s+/g, " ");
+    if (clean === "") {
+      throw new Error(`Give the chat a name of up to ${MAX_TITLE_CHARS} characters.`);
+    }
+    this.deps.store.renameConversation(conversationId, clean);
+    this.deps.onChange(conversationId);
+  }
+
+  /**
+   * Gives every chat still named after its first message a short name from Haiku, one at a time (newest first), so
+   * the list reads well. Run once at start-up. A chat Haiku gave no name for is not sent again; one whose call
+   * failed is tried at the next start-up.
+   * @returns How many chats were renamed.
+   */
+  async nameOldChats(): Promise<number> {
+    let renamed = 0;
+    for (const chat of this.deps.store.chatsToName()) {
+      if (await this.giveShortName(chat.id, chat.text)) {
+        renamed += 1;
+      }
+    }
+    return renamed;
+  }
+
+  /**
+   * Asks for a short name for a chat and puts it on, unless the chat was renamed by hand or deleted meanwhile.
+   * Failures are only logged: the chat keeps its first line as its name.
+   * @param conversationId The conversation.
+   * @param firstMessage Its first message.
+   * @returns Whether the name changed.
+   */
+  private async giveShortName(conversationId: number, firstMessage: string): Promise<boolean> {
+    const { nameChat, store } = this.deps;
+    if (!nameChat) {
+      return false;
+    }
+    try {
+      const name = await nameChat(firstMessage);
+      if (name === null) {
+        store.markNamingTried(conversationId);
+        return false;
+      }
+      if (!store.setHaikuTitle(conversationId, name)) {
+        return false;
+      }
+      this.deps.onChange(conversationId);
+      return true;
+    } catch (error) {
+      // Only the kind of error: its message can quote Claude's output, which can quote the chat.
+      console.warn(`Couldn't name chat ${conversationId}:`, error instanceof Error ? error.name : typeof error);
+      return false;
+    }
   }
 
   /**

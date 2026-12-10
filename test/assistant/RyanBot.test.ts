@@ -162,6 +162,67 @@ describe("RyanBot", () => {
     store.close();
   });
 
+  it("should give a new chat Haiku's short name, but not a scheduled task's chat or a later message", async () => {
+    const nameChat = vi.fn(async (_text: string) => "Mac screenshots");
+    bot = makeBot({ nameChat });
+    scripts.push(say("Press ⌘⇧4."), say("Sure."));
+    const sent = bot.send(null, "how can I take a screenshot on a mac");
+    await sent.done;
+    await vi.waitFor(() => expect(assistant.getConversation(sent.conversationId)?.title).toBe("Mac screenshots"));
+    expect(nameChat).toHaveBeenCalledWith("how can I take a screenshot on a mac");
+
+    await bot.send(sent.conversationId, "and a window?").done;
+    expect(nameChat).toHaveBeenCalledTimes(1);
+  });
+
+  it("should keep the first line as the name when naming fails, and name it on the next start-up", async () => {
+    const nameChat = vi.fn(async (_text: string): Promise<string | null> => {
+      throw new Error("Haiku is down");
+    });
+    bot = makeBot({ nameChat });
+    scripts.push(say("Hello."));
+    const sent = bot.send(null, "What did I work on yesterday?");
+    await sent.done;
+    await vi.waitFor(() => expect(nameChat).toHaveBeenCalledTimes(1));
+    expect(assistant.getConversation(sent.conversationId)?.title).toBe("What did I work on yesterday?");
+
+    nameChat.mockResolvedValue("Yesterday's work");
+    expect(await bot.nameOldChats()).toBe(1);
+    expect(assistant.getConversation(sent.conversationId)?.title).toBe("Yesterday's work");
+  });
+
+  it("should rename a chat by hand and refuse an empty or too-long name", async () => {
+    scripts.push(say("Hello."));
+    const sent = bot.send(null, "Hi");
+    await sent.done;
+    bot.rename(sent.conversationId, "  Planning   the offsite ");
+    expect(assistant.getConversation(sent.conversationId)?.title).toBe("Planning the offsite");
+    expect(() => bot.rename(sent.conversationId, "   ")).toThrow("Give the chat a name");
+    expect(() => bot.rename(sent.conversationId, "x".repeat(500))).toThrow("Give the chat a name");
+    expect(() => bot.rename(9999, "Gone")).toThrow("That chat is gone.");
+  });
+
+  it("should not ask Haiku again at start-up for a chat it gave no usable name for", async () => {
+    const nameChat = vi.fn(async (_text: string): Promise<string | null> => null);
+    bot = makeBot({ nameChat });
+    scripts.push(say("Hello."));
+    const sent = bot.send(null, "What did I work on yesterday?");
+    await sent.done;
+    await vi.waitFor(() => expect(assistant.chatsToName()).toEqual([]));
+    expect(await bot.nameOldChats()).toBe(0);
+    expect(nameChat).toHaveBeenCalledTimes(1);
+    expect(assistant.getConversation(sent.conversationId)?.title).toBe("What did I work on yesterday?");
+  });
+
+  it("should take invisible and text-direction characters out of a hand-typed name", async () => {
+    scripts.push(say("Hello."));
+    const sent = bot.send(null, "Hi");
+    await sent.done;
+    bot.rename(sent.conversationId, "Budget​ review‮");
+    expect(assistant.getConversation(sent.conversationId)?.title).toBe("Budget review");
+    expect(() => bot.rename(sent.conversationId, "​‏")).toThrow("Give the chat a name");
+  });
+
   it("should answer on Opus until Ryan picks another model for the chat, then use that one", async () => {
     scripts.push(say("Hello."), say("Hi again."));
     const sent = bot.send(null, "Hi");

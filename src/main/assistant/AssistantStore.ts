@@ -167,6 +167,52 @@ export class AssistantStore {
   }
 
   /**
+   * Renames a chat by hand. Haiku never renames it after this.
+   * @param id The conversation.
+   * @param title The new name.
+   */
+  renameConversation(id: number, title: string): void {
+    this.db.prepare("UPDATE assistant_conversations SET title = ?, title_source = 'you' WHERE id = ?").run(title, id);
+  }
+
+  /**
+   * Puts Haiku's short name on a chat, unless it has been named since (by hand, or by Haiku already).
+   * @param id The conversation.
+   * @param title Haiku's name.
+   * @returns Whether the name changed.
+   */
+  setHaikuTitle(id: number, title: string): boolean {
+    const changed = this.db
+      .prepare("UPDATE assistant_conversations SET title = ?, title_source = 'haiku' WHERE id = ? AND title_source = 'first'")
+      .run(title, id);
+    return Number(changed.changes) > 0;
+  }
+
+  /**
+   * Marks a chat Haiku gave no usable name for, so it keeps its first line and isn't sent again at every start-up.
+   * @param id The conversation.
+   */
+  markNamingTried(id: number): void {
+    this.db.prepare("UPDATE assistant_conversations SET title_source = 'tried' WHERE id = ? AND title_source = 'first'").run(id);
+  }
+
+  /**
+   * The chats still named after their first message, with that message's text, for Haiku to name. Scheduled tasks'
+   * chats keep their task's name, and chats whose first message has no text (only files) are left as they are.
+   * @returns The chats, newest first.
+   */
+  chatsToName(): { id: number; text: string }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT c.id,
+           (SELECT m.content FROM assistant_messages m WHERE m.conversation_id = c.id AND m.role = 'user' ORDER BY m.id LIMIT 1) AS first
+         FROM assistant_conversations c WHERE c.task_id IS NULL AND c.title_source = 'first' ORDER BY c.updated_at DESC, c.id DESC`,
+      )
+      .all() as { id: number; first: string | null }[];
+    return rows.map((row) => ({ id: row.id, text: firstText(row.first) })).filter((row) => row.text.trim() !== "");
+  }
+
+  /**
    * Picks the Claude model a chat runs on.
    * @param id The conversation.
    * @param model The model.
@@ -381,7 +427,7 @@ export class AssistantStore {
       .prepare(
         `SELECT c.id, c.title,
            (SELECT m.content FROM assistant_messages m WHERE m.conversation_id = c.id AND m.role = 'user' ORDER BY m.id LIMIT 1) AS first
-         FROM assistant_conversations c WHERE c.task_id IS NULL AND c.title LIKE '%…'`,
+         FROM assistant_conversations c WHERE c.task_id IS NULL AND c.title_source IN ('first', 'tried') AND c.title LIKE '%…'`,
       )
       .all() as { id: number; title: string; first: string | null }[];
     const rename = this.db.prepare("UPDATE assistant_conversations SET title = ? WHERE id = ?");

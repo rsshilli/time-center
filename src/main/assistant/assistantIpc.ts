@@ -57,6 +57,7 @@ export function registerAssistantIpc(deps: AssistantIpcDependencies): void {
   ipcMain.handle(IPC.deleteAssistantConversation, (_event, id: unknown) => bot.delete(assertRowId(id)));
   ipcMain.handle(IPC.setAssistantYolo, (_event, id: unknown, yolo: unknown) => bot.setYolo(assertRowId(id), yolo === true));
   ipcMain.handle(IPC.setAssistantModel, (_event, id: unknown, model: unknown) => bot.setModel(assertRowId(id), assertAssistantModel(model)));
+  ipcMain.handle(IPC.renameAssistantConversation, (_event, id: unknown, title: unknown) => bot.rename(assertRowId(id), title));
   ipcMain.handle(IPC.setAssistantPinned, (_event, id: unknown, pinned: unknown) => bot.setPinned(assertRowId(id), pinned === true));
   ipcMain.handle(IPC.reactToAssistantMessage, (_event, id: unknown, messageId: unknown, emoji: unknown) =>
     bot.react(assertRowId(id), assertRowId(messageId), emoji),

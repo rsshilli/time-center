@@ -243,6 +243,55 @@ describe("AssistantStore", () => {
     expect(assistant.yoloFor(9999)).toBe(false);
   });
 
+  it("should let Haiku name a chat once, and never after it was renamed by hand", () => {
+    const id = assistant.createConversation("how can I take a screenshot on a mac", NOW);
+    expect(assistant.setHaikuTitle(id, "Mac screenshots")).toBe(true);
+    expect(assistant.getConversation(id)?.title).toBe("Mac screenshots");
+    expect(assistant.setHaikuTitle(id, "Second try")).toBe(false);
+
+    const mine = assistant.createConversation("first line", NOW);
+    assistant.renameConversation(mine, "My own name");
+    expect(assistant.setHaikuTitle(mine, "Haiku name")).toBe(false);
+    expect(assistant.getConversation(mine)?.title).toBe("My own name");
+  });
+
+  it("should list only chats still named after their first message, with that message's text", () => {
+    const waiting = assistant.createConversation("Waiting", NOW);
+    assistant.addMessage(waiting, "user", [{ type: "text", text: "What did I work on yesterday?" }], NOW);
+    const named = assistant.createConversation("Named", NOW);
+    assistant.addMessage(named, "user", [{ type: "text", text: "Hi" }], NOW);
+    assistant.setHaikuTitle(named, "Greeting");
+    const renamed = assistant.createConversation("Renamed", NOW);
+    assistant.addMessage(renamed, "user", [{ type: "text", text: "Hi" }], NOW);
+    assistant.renameConversation(renamed, "Mine");
+    const filesOnly = assistant.createConversation("photo.png", NOW);
+    assistant.addMessage(filesOnly, "user", [{ type: "attachment", file: "a.png", name: "photo.png", mediaType: "image/png", size: 1 } as never], NOW);
+    const taskId = assistant.addTask({ title: "Daily", prompt: "Sum up", schedule: DAILY }, NOW, NOW);
+    const task = assistant.createConversation("Daily", NOW, taskId);
+    assistant.addMessage(task, "user", [{ type: "text", text: "Sum up" }], NOW);
+
+    expect(assistant.chatsToName()).toEqual([{ id: waiting, text: "What did I work on yesterday?" }]);
+  });
+
+  it("should stop offering a chat for naming once Haiku was tried, but still lengthen its first line", () => {
+    const long = "word ".repeat(60).trim();
+    const id = assistant.createConversation("Short…", NOW);
+    assistant.addMessage(id, "user", [{ type: "text", text: long }], NOW);
+    assistant.markNamingTried(id);
+    expect(assistant.chatsToName()).toEqual([]);
+    expect(assistant.setHaikuTitle(id, "Late name")).toBe(false);
+    expect(assistant.lengthenTitles((text) => text)).toBe(1);
+  });
+
+  it("should not lengthen a name Haiku or Ryan gave", () => {
+    const long = "word ".repeat(60).trim();
+    const id = assistant.createConversation("Short…", NOW);
+    assistant.addMessage(id, "user", [{ type: "text", text: long }], NOW);
+    assistant.renameConversation(id, "Mine…");
+    expect(assistant.lengthenTitles((text) => text)).toBe(0);
+    expect(assistant.getConversation(id)?.title).toBe("Mine…");
+  });
+
   it("should start every chat on Opus and keep the model picked for it", () => {
     const id = assistant.createConversation("Chat", NOW);
     expect(assistant.getConversation(id)?.model).toBe("opus");

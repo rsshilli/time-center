@@ -166,6 +166,28 @@ export class CalendarStore {
   }
 
   /**
+   * Everyone who has been on a meeting, as names: Google's name when it has one, else the part of the email before
+   * the @ split into words ("sarah.jenkins" → "sarah jenkins"). Used to keep people's names out of chat names.
+   * @returns The names, each once.
+   */
+  attendeeNames(): string[] {
+    const rows = this.db.prepare("SELECT DISTINCT attendees FROM calendar_events WHERE attendees != '[]'").all() as { attendees: string }[];
+    const names = new Set<string>();
+    for (const row of rows) {
+      for (const attendee of parseAttendees(row.attendees)) {
+        if (typeof attendee.name === "string" && attendee.name.trim() !== "") {
+          names.add(attendee.name.trim());
+        }
+        const local = typeof attendee.email === "string" ? attendee.email.split("@")[0] : "";
+        if (local) {
+          names.add(local.replace(/[._+\d-]+/g, " ").trim());
+        }
+      }
+    }
+    return [...names].filter((name) => name !== "");
+  }
+
+  /**
    * Records what happened at a meeting's join time; the first decision for an occurrence stands.
    * @param eventId The meeting.
    * @param start Its start, so a moved meeting is decided afresh.

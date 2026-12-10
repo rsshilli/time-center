@@ -26,6 +26,7 @@ import { ClaudeCode } from "./calendar/ClaudeCode";
 import { chatAction, draftChat, findChatPeople, listChatTickets, sendChat } from "./todos/chatHandoff";
 import { GoogleChat, readChatLogin } from "./todos/googleChat";
 import { readChat } from "./assistant/chatReader";
+import { nameChat } from "./assistant/chatTitler";
 import { MeetingTyper } from "./calendar/MeetingTyper";
 import { registerMeetingTypeIpc } from "./calendar/meetingTypeIpc";
 import type { CalendarEvent } from "./calendar/meetingLinks";
@@ -481,7 +482,14 @@ async function main(): Promise<void> {
     name: botName,
     now: () => Date.now(),
     alwaysCommands: new AlwaysCommands(store),
+    nameChat: (firstMessage) =>
+      nameChat(haiku, firstMessage, [
+        ...new CalendarStore(store.db).attendeeNames(),
+        ...speakerStore.listVoices().map((voice) => voice.name),
+      ]),
   });
+  // Chats named before Haiku named them (or whose naming failed) get short names now, in the background.
+  void ryanBot.nameOldChats();
   registerAssistantIpc({
     bot: ryanBot,
     store: assistantStore,

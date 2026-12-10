@@ -22,6 +22,7 @@ import {
   ASSISTANT_MODELS,
   describeSchedule,
   MAX_ASSISTANT_MESSAGE_CHARS,
+  MAX_TITLE_CHARS,
   REACTIONS,
 } from "../shared/assistant";
 import { parseAssistantText, parseInline, shortWhen, upcomingWhen, type Inline } from "./assistantText";
@@ -35,6 +36,9 @@ import { readableError } from "./CalendarSettings";
 import { DictationButton } from "./DictationButton";
 import { SideResizer } from "./SideResizer";
 import { SIDE_WIDTH_KEY, readSideWidth } from "./sideWidth";
+
+/** The drag data type of a chat dragged in the side list, so only those can be dropped on Pinned or Chats. */
+const CHAT_DRAG_TYPE = "application/x-ryanbot-chat";
 
 /** Things to ask, offered on a new chat. */
 const SUGGESTIONS = [
@@ -62,6 +66,7 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
   const [starting, setStarting] = useState(false);
   /** Whether files are being dragged over the chat, to show where to drop them. */
   const [dragging, setDragging] = useState(false);
+  const [draggedChat, setDraggedChat] = useState<AssistantConversation | null>(null);
   /** Hands dropped files to the message box. */
   const dropInto = useRef<((files: File[]) => void) | null>(null);
   const current = useRef(conversationId);
@@ -158,6 +163,28 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
   };
 
   /**
+   * Pins or unpins the chat being dragged, when it was dropped on the other group.
+   * @param pinned True when it was dropped on Pinned, false when dropped on Chats.
+   */
+  const dropChat = (pinned: boolean) => {
+    const chat = draggedChat;
+    setDraggedChat(null);
+    if (chat !== null && chat.pinned !== pinned) {
+      attempt(() => pin(chat, pinned));
+    }
+  };
+
+  /**
+   * Renames a chat; Haiku never renames it after this.
+   * @param conversation The chat.
+   * @param title The new name.
+   */
+  const rename = async (conversation: AssistantConversation, title: string) => {
+    await window.timeCenter.renameAssistantConversation(conversation.id, title);
+    await loadLists();
+  };
+
+  /**
    * Deletes a chat after you confirm, leaving it first when it is open.
    * @param conversation The chat.
    */
@@ -174,6 +201,8 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
 
   const pinned = conversations.filter((conversation) => conversation.pinned);
   const unpinned = conversations.filter((conversation) => !conversation.pinned);
+  const draggingPinned = draggedChat !== null && draggedChat.pinned;
+  const draggingUnpinned = draggedChat !== null && !draggedChat.pinned;
   const missing = conversationId !== null && loaded && thread === null;
   return (
     <div
@@ -192,27 +221,38 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
           onDelete={(task) => attempt(async () => setTasks(await window.timeCenter.deleteAssistantTask(task.id)))}
           onRunNow={(task) => attempt(async () => setTasks(await window.timeCenter.runAssistantTaskNow(task.id)))}
         />
-        {pinned.length > 0 && (
-          <>
+        {(pinned.length > 0 || draggingUnpinned) && (
+          <ChatDropZone accepting={draggingUnpinned} onDropChat={() => dropChat(true)}>
             <h2 className="ryanbot-side-heading">Pinned</h2>
+            {pinned.length === 0 && <p className="ryanbot-drop-hint">Drop a chat here to pin it</p>}
             <ChatList
               conversations={pinned}
               openId={conversationId}
               onOpen={onOpen}
               onPin={(conversation) => attempt(() => pin(conversation, false))}
+              onRename={(conversation, title) => attempt(() => rename(conversation, title))}
               onDelete={(conversation) => attempt(() => remove(conversation))}
+              onDrag={setDraggedChat}
             />
-          </>
+          </ChatDropZone>
         )}
-        <h2 className="ryanbot-side-heading">Chats</h2>
-        {unpinned.length === 0 && <p className="muted ryanbot-side-empty">Nothing yet.</p>}
-        <ChatList
-          conversations={unpinned}
-          openId={conversationId}
-          onOpen={onOpen}
-          onPin={(conversation) => attempt(() => pin(conversation, true))}
-          onDelete={(conversation) => attempt(() => remove(conversation))}
-        />
+        <ChatDropZone accepting={draggingPinned} onDropChat={() => dropChat(false)}>
+          <h2 className="ryanbot-side-heading">Chats</h2>
+          {unpinned.length === 0 && (
+            <p className="muted ryanbot-side-empty">
+              {draggingPinned ? "Drop here to unpin it" : "Nothing yet."}
+            </p>
+          )}
+          <ChatList
+            conversations={unpinned}
+            openId={conversationId}
+            onOpen={onOpen}
+            onPin={(conversation) => attempt(() => pin(conversation, true))}
+            onRename={(conversation, title) => attempt(() => rename(conversation, title))}
+            onDelete={(conversation) => attempt(() => remove(conversation))}
+            onDrag={setDraggedChat}
+          />
+        </ChatDropZone>
       </aside>
       <SideResizer layout={layout} side={side} width={sideWidth} onChange={resizeSide} />
       <section
@@ -955,63 +995,195 @@ function Upcoming({
 }
 
 /**
- * One group of chats in the side list, each with a pin button and a delete button that show on hover (a pinned chat's
- * pin always shows).
+ * One group of chats in the side list, each with rename, pin and delete buttons that show on hover (a pinned chat's
+ * pin always shows). Double-clicking a chat's name renames it too.
  * @param props.conversations The chats in this group.
  * @param props.openId The open chat, to highlight.
  * @param props.onOpen Opens a chat.
  * @param props.onPin Pins or unpins a chat (the group decides which).
+ * @param props.onRename Renames a chat.
  * @param props.onDelete Deletes a chat.
+ * @param props.onDrag Told which chat is being dragged, and null when the drag ends.
  */
 function ChatList({
   conversations,
   openId,
   onOpen,
   onPin,
+  onRename,
   onDelete,
+  onDrag,
 }: {
   conversations: AssistantConversation[];
   openId: number | null;
   onOpen: (id: number) => void;
   onPin: (conversation: AssistantConversation) => void;
+  onRename: (conversation: AssistantConversation, title: string) => void;
   onDelete: (conversation: AssistantConversation) => void;
+  onDrag: (conversation: AssistantConversation | null) => void;
 }) {
+  const [editingId, setEditingId] = useState<number | null>(null);
   return (
     <ul className="ryanbot-chats">
-      {conversations.map((conversation) => (
-        <li key={conversation.id} className={conversation.id === openId ? "active" : ""}>
-          <button type="button" className="ryanbot-chat" onClick={() => onOpen(conversation.id)} title={conversation.title}>
-            <span className="ryanbot-chat-title">
-              {conversation.taskId !== null && <span aria-label="Scheduled task">⏰ </span>}
-              {conversation.yolo && <span aria-label="YOLO on">⚡ </span>}
-              {conversation.title}
+      {conversations.map((conversation) => {
+        if (conversation.id === editingId) {
+          return (
+            <li key={conversation.id} className={conversation.id === openId ? "active" : ""}>
+              <ChatNameEditor
+                title={conversation.title}
+                onDone={(title) => {
+                  setEditingId(null);
+                  if (title !== null) {
+                    onRename(conversation, title);
+                  }
+                }}
+              />
+            </li>
+          );
+        }
+        return (
+          <li
+            key={conversation.id}
+            className={conversation.id === openId ? "active" : ""}
+            draggable
+            onDragStart={(event: DragEvent) => {
+              event.dataTransfer.setData(CHAT_DRAG_TYPE, String(conversation.id));
+              event.dataTransfer.effectAllowed = "move";
+              // Shown a tick later: Chrome is known to cancel a drag whose page changes during dragstart (a
+              // precaution; Playwright's simulated drag works either way, so not seen here).
+              window.setTimeout(() => onDrag(conversation), 0);
+            }}
+            onDragEnd={() => onDrag(null)}
+          >
+            <button
+              type="button"
+              className="ryanbot-chat"
+              onClick={() => onOpen(conversation.id)}
+              onDoubleClick={() => setEditingId(conversation.id)}
+              title={`${conversation.title}\nDouble-click to rename`}
+            >
+              <span className="ryanbot-chat-title">
+                {conversation.taskId !== null && <span aria-label="Scheduled task">⏰ </span>}
+                {conversation.yolo && <span aria-label="YOLO on">⚡ </span>}
+                {conversation.title}
+              </span>
+              <span className="ryanbot-chat-when">{shortWhen(conversation.updatedAt, Date.now())}</span>
+            </button>
+            <span className="ryanbot-chat-actions">
+              <button
+                type="button"
+                className="ryanbot-chat-rename"
+                aria-label={`Rename "${conversation.title}"`}
+                title="Rename this chat"
+                onClick={() => setEditingId(conversation.id)}
+              >
+                ✎
+              </button>
+              <button
+                type="button"
+                className={conversation.pinned ? "ryanbot-chat-pin pinned" : "ryanbot-chat-pin"}
+                aria-label={conversation.pinned ? `Unpin "${conversation.title}"` : `Pin "${conversation.title}"`}
+                aria-pressed={conversation.pinned}
+                title={conversation.pinned ? "Unpin this chat" : "Pin this chat to the top"}
+                onClick={() => onPin(conversation)}
+              >
+                📌
+              </button>
+              <button
+                type="button"
+                className="ryanbot-chat-delete"
+                aria-label={`Delete "${conversation.title}"`}
+                title="Delete this chat"
+                onClick={() => onDelete(conversation)}
+              >
+                ×
+              </button>
             </span>
-            <span className="ryanbot-chat-when">{shortWhen(conversation.updatedAt, Date.now())}</span>
-          </button>
-          <span className="ryanbot-chat-actions">
-            <button
-              type="button"
-              className={conversation.pinned ? "ryanbot-chat-pin pinned" : "ryanbot-chat-pin"}
-              aria-label={conversation.pinned ? `Unpin "${conversation.title}"` : `Pin "${conversation.title}"`}
-              aria-pressed={conversation.pinned}
-              title={conversation.pinned ? "Unpin this chat" : "Pin this chat to the top"}
-              onClick={() => onPin(conversation)}
-            >
-              📌
-            </button>
-            <button
-              type="button"
-              className="ryanbot-chat-delete"
-              aria-label={`Delete "${conversation.title}"`}
-              title="Delete this chat"
-              onClick={() => onDelete(conversation)}
-            >
-              ×
-            </button>
-          </span>
-        </li>
-      ))}
+          </li>
+        );
+      })}
     </ul>
+  );
+}
+
+/**
+ * A group of the side list that a dragged chat can be dropped on, outlined while a drop would move the chat there.
+ * Only chats dragged from this list count, so dropping files or text here does nothing.
+ * @param props.accepting Whether the chat being dragged would move here (it's in the other group).
+ * @param props.onDropChat Called when that chat is dropped here.
+ * @param props.children The group's heading and list.
+ */
+function ChatDropZone({ accepting, onDropChat, children }: { accepting: boolean; onDropChat: () => void; children: ReactNode }) {
+  // Enters minus leaves: each child the pointer crosses sends its own pair, and Chrome doesn't always say where a
+  // leave went, so counting is steadier than checking relatedTarget.
+  const [depth, setDepth] = useState(0);
+  useEffect(() => {
+    if (!accepting) {
+      setDepth(0);
+    }
+  }, [accepting]);
+  const className = ["ryanbot-drop-zone", accepting ? "accepting" : "", accepting && depth > 0 ? "over" : ""].filter(Boolean).join(" ");
+  return (
+    <div
+      className={className}
+      onDragEnter={() => setDepth((count) => count + 1)}
+      onDragLeave={() => setDepth((count) => Math.max(0, count - 1))}
+      onDragOver={(event: DragEvent) => {
+        if (accepting && event.dataTransfer.types.includes(CHAT_DRAG_TYPE)) {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+        }
+      }}
+      onDrop={(event: DragEvent) => {
+        setDepth(0);
+        if (accepting && event.dataTransfer.types.includes(CHAT_DRAG_TYPE)) {
+          event.preventDefault();
+          onDropChat();
+        }
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+/**
+ * The box a chat's name turns into while you rename it: Enter or clicking away saves, Esc cancels.
+ * @param props.title The current name.
+ * @param props.onDone Called with the new name, or null when cancelled or left unchanged or empty.
+ */
+function ChatNameEditor({ title, onDone }: { title: string; onDone: (title: string | null) => void }) {
+  const [value, setValue] = useState(title);
+  const finished = useRef(false);
+  /** Ends editing once, with the typed name when it changed. */
+  const finish = (save: boolean) => {
+    if (finished.current) {
+      return;
+    }
+    finished.current = true;
+    const name = value.trim().replace(/\s+/g, " ");
+    onDone(save && name !== "" && name !== title ? name : null);
+  };
+  return (
+    <input
+      className="ryanbot-chat-rename-box"
+      aria-label="Chat name"
+      value={value}
+      maxLength={MAX_TITLE_CHARS}
+      autoFocus
+      onFocus={(event) => event.target.select()}
+      onChange={(event) => setValue(event.target.value)}
+      onBlur={() => finish(true)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          finish(true);
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          finish(false);
+        }
+      }}
+    />
   );
 }
 
@@ -1121,7 +1293,7 @@ function Composer({
   };
 
   useEffect(() => {
-    if (!blocked) {
+    if (!blocked && !typingElsewhere(box.current)) {
       box.current?.focus();
     }
   }, [blocked]);
@@ -1218,4 +1390,18 @@ function Composer({
       )}
     </div>
   );
+}
+
+/**
+ * Whether Ryan is typing in some other box, such as a chat's name. Opening a chat by double-clicking it to rename
+ * would otherwise move the cursor to the message box and close the name box straight away.
+ * @param composer The message box.
+ * @returns True when another text box or editable element has the cursor.
+ */
+function typingElsewhere(composer: HTMLElement | null): boolean {
+  const active = document.activeElement;
+  if (active === null || active === composer) {
+    return false;
+  }
+  return active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || (active as HTMLElement).isContentEditable;
 }

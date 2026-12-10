@@ -2335,6 +2335,31 @@ button.sprint-status.doing {
   color: var(--muted);
 }
 
+.ryanbot-drop-zone {
+  margin: 6px -6px 0;
+  padding: 0 6px 2px;
+  border: 2px dashed transparent;
+  border-radius: 10px;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.ryanbot-drop-zone.accepting {
+  border-color: var(--line);
+}
+
+.ryanbot-drop-zone.over {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.ryanbot-drop-hint {
+  margin: 0 0 8px;
+  padding: 10px 0;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+}
+
 .ryanbot-side-empty {
   margin: 0 12px 0 0;
   font-size: 12px;
@@ -2362,11 +2387,23 @@ button.sprint-status.doing {
   display: flex;
   flex-direction: column;
   width: 100%;
-  padding: 7px 50px 7px 10px;
+  padding: 7px 70px 7px 10px;
   border: none;
   background: none;
   color: var(--text);
   text-align: left;
+}
+
+.ryanbot-chat-rename-box {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 4px 0;
+  padding: 6px 8px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
 }
 
 .ryanbot-chat-title {
@@ -2390,6 +2427,7 @@ button.sprint-status.doing {
   display: flex;
 }
 
+.ryanbot-chat-rename,
 .ryanbot-chat-pin,
 .ryanbot-chat-delete {
   padding: 0 5px;
@@ -2414,6 +2452,8 @@ button.sprint-status.doing {
 .ryanbot-chat-pin.pinned,
 .ryanbot-chats li:hover .ryanbot-chat-pin,
 .ryanbot-chats li:hover .ryanbot-chat-delete,
+.ryanbot-chats li:hover .ryanbot-chat-rename,
+.ryanbot-chat-rename:focus-visible,
 .ryanbot-chat-pin:focus-visible,
 .ryanbot-chat-delete:focus-visible {
   visibility: visible;

@@ -390,4 +390,9 @@ export const MIGRATIONS: readonly string[] = [
   -- A scheduled task's chat follows the chat that set it up.
   ALTER TABLE assistant_conversations ADD COLUMN model TEXT NOT NULL DEFAULT 'opus';
   `,
+  `
+  -- Where a chat's name came from: 'first' (the first message, cut short; Haiku hasn't named it yet), 'haiku' (a
+  -- few words from Haiku) or 'you' (renamed by hand, which nothing overwrites).
+  ALTER TABLE assistant_conversations ADD COLUMN title_source TEXT NOT NULL DEFAULT 'first';
+  `,
 ];
