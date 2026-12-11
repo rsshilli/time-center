@@ -2,7 +2,7 @@ import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { net, protocol } from "electron";
+import { ClipboardItem, clipboard, nativeImage, net, protocol } from "electron";
 import { LOCAL_IMAGE_SCHEME } from "../../shared/ipc";
 
 /** Picture types a reply may show. SVG is left out: it can carry links and scripts of its own. */
@@ -24,6 +24,39 @@ export function handleLocalImageScheme(): void {
     }
     return net.fetch(pathToFileURL(path).toString());
   });
+}
+
+/**
+ * Puts a picture from a RyanBot reply on the clipboard as a PNG, read from the original file at full size.
+ * @param src The picture's address in the chat: a time-center-file: address or an inline data: picture.
+ * @throws When the address isn't a picture the chat may show, or the file can't be read as one.
+ */
+export async function copyChatPicture(src: unknown): Promise<void> {
+  const source = typeof src === "string" ? chatPictureSource(src, homedir()) : null;
+  if (source === null) {
+    throw new Error("That picture can't be copied.");
+  }
+  const image = "path" in source ? nativeImage.createFromPath(source.path) : nativeImage.createFromDataURL(source.dataUrl);
+  if (image.isEmpty()) {
+    throw new Error("That picture is no longer on this Mac.");
+  }
+  // PNG: lossless, and every app on the Mac pastes it.
+  const png = new Blob([new Uint8Array(image.toPNG())], { type: "image/png" });
+  await clipboard.write([new ClipboardItem({ "image/png": png })]);
+}
+
+/**
+ * Says where a chat picture's pixels come from, using the same rules as showing it.
+ * @param src The picture's address in the chat.
+ * @param home The home folder.
+ * @returns The file for a local picture, the data for an inline png/jpeg/gif/webp picture, else null.
+ */
+export function chatPictureSource(src: string, home: string): { path: string } | { dataUrl: string } | null {
+  if (/^data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/i.test(src)) {
+    return { dataUrl: src };
+  }
+  const path = localImagePath(src, home);
+  return path === null ? null : { path };
 }
 
 /**

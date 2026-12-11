@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { localImageUrl } from "../../src/shared/ipc";
 
-vi.mock("electron", () => ({ net: {}, protocol: {} }));
+vi.mock("electron", () => ({ net: {}, protocol: {}, clipboard: {}, nativeImage: {}, ClipboardItem: class {} }));
 
-const { localImagePath } = await import("../../src/main/assistant/localImageProtocol");
+const { chatPictureSource, localImagePath } = await import("../../src/main/assistant/localImageProtocol");
 
 describe("localImagePath", () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "tc-localimg-")));
@@ -38,5 +38,13 @@ describe("localImagePath", () => {
     expect(localImagePath(localImageUrl("flow.png"), home)).toBeNull();
     expect(localImagePath("time-center-shot://shot/1/full", home)).toBeNull();
     expect(localImagePath("time-center-file://local/%E0%A4%A", home)).toBeNull();
+  });
+
+  it("should copy from the same file a picture is shown from, or from an inline picture, and nothing else", () => {
+    expect(chatPictureSource(localImageUrl(picture), home)).toEqual({ path: picture });
+    expect(chatPictureSource("data:image/png;base64,iVBORw0KGgo=", home)).toEqual({ dataUrl: "data:image/png;base64,iVBORw0KGgo=" });
+    expect(chatPictureSource(localImageUrl(join(outside, "elsewhere.png")), home)).toBeNull();
+    expect(chatPictureSource("data:image/svg+xml;base64,PHN2Zz4=", home)).toBeNull();
+    expect(chatPictureSource("https://example.com/a.png", home)).toBeNull();
   });
 });

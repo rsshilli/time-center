@@ -633,12 +633,66 @@ function ReplyText({ text }: { text: string }) {
         part.kind === "code" ? (
           <FencedBlock key={at} lang={part.lang} text={part.text} open={part.open} />
         ) : (
-          // renderMarkdown escapes raw HTML and runs DOMPurify, so this is the cleaned HTML, never the model's own.
-          <div key={at} className="ryanbot-markdown" dangerouslySetInnerHTML={{ __html: renderMarkdown(part.text) }} />
+          <MarkdownPart key={at} text={part.text} />
         ),
       )}
     </div>
   );
+}
+
+/**
+ * A stretch of Markdown, drawn as cleaned HTML, with a Copy button on each picture that puts the full-size picture
+ * on the clipboard (right-click → Copy Image works too).
+ * @param props.text The Markdown.
+ */
+function MarkdownPart({ text }: { text: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  // renderMarkdown escapes raw HTML and runs DOMPurify, so this is the cleaned HTML, never the model's own.
+  const html = useMemo(() => renderMarkdown(text), [text]);
+  useEffect(() => {
+    if (box.current) {
+      addPictureCopyButtons(box.current);
+    }
+  }, [html]);
+  return <div ref={box} className="ryanbot-markdown" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+/**
+ * Wraps each picture in a box with a Copy button that shows on hover. Built with DOM calls rather than in the HTML,
+ * so the cleaned Markdown never needs to allow buttons.
+ * @param root The rendered Markdown.
+ */
+function addPictureCopyButtons(root: HTMLElement): void {
+  for (const img of root.querySelectorAll("img")) {
+    if (img.parentElement?.classList.contains("ryanbot-picture")) {
+      continue;
+    }
+    const frame = document.createElement("span");
+    frame.className = "ryanbot-picture";
+    img.replaceWith(frame);
+    frame.append(img);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "ryanbot-code-button ryanbot-picture-copy";
+    button.textContent = "Copy";
+    button.title = "Copy the picture at full size";
+    button.addEventListener("click", () => {
+      window.timeCenter
+        .copyChatPicture(img.getAttribute("src") ?? "")
+        .then(() => {
+          button.textContent = "Copied";
+        })
+        .catch(() => {
+          button.textContent = "Couldn't copy";
+        })
+        .finally(() => {
+          window.setTimeout(() => {
+            button.textContent = "Copy";
+          }, 1500);
+        });
+    });
+    frame.append(button);
+  }
 }
 
 /**

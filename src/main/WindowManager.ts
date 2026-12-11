@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { BrowserWindow, screen, shell } from "electron";
 import { COWORK_URL } from "../shared/ipc";
+import { addContextMenu } from "./contextMenu";
 import { DEFAULT_SIZE, isOnScreen, readLayout, writeLayout, type WindowLayout } from "./windowLayout";
 
 /** The screens the single app window can show. */
@@ -88,6 +89,7 @@ export class WindowManager {
         openIfExternal(url);
       }
     });
+    addContextMenu(window);
     window.webContents.on("render-process-gone", (_event, details) => {
       this.log("window", `The page stopped (${details.reason}, exit code ${details.exitCode}); reloading it.`);
       // Reloading keeps the address, so the same screen comes back with its data read afresh.

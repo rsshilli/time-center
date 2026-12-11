@@ -2916,6 +2916,20 @@ button.sprint-status.doing {
   margin: 6px 0;
   border-radius: 6px;
 }
+/* A picture with a Copy button in its top-right corner, shown on hover like the code blocks' buttons. */
+.ryanbot-picture { position: relative; display: inline-block; max-width: 100%; }
+.ryanbot-picture-copy {
+  position: absolute;
+  top: 12px;
+  right: 6px;
+  opacity: 0;
+  transition: opacity 0.15s;
+  background: var(--panel, #fff);
+  border-color: var(--line);
+  color: var(--text);
+}
+.ryanbot-picture:hover .ryanbot-picture-copy,
+.ryanbot-picture-copy:focus-visible { opacity: 1; }
 /* Nested items sit under their parent with a hollow bullet, as Claude shows them. */
 .ryanbot-text li.level-1 { margin-left: 20px; list-style-type: circle; }
 .ryanbot-text li.level-2 { margin-left: 40px; list-style-type: square; }

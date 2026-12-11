@@ -1,6 +1,7 @@
 import { ClipboardItem, clipboard, ipcMain, nativeImage } from "electron";
 import { IPC, MAX_RANGE_DAYS, type BackupSettingsInput, type BackupStatus, type PermissionKind, type ReportOptions } from "../shared/ipc";
 import type { ActivityStore } from "./activity/ActivityStore";
+import { copyChatPicture } from "./assistant/localImageProtocol";
 import { type AppLog, assertPageProblem } from "./appLog";
 import { assertRules, parseRules } from "./activity/classify";
 import { buildDayReport } from "./activity/dayReport";
@@ -83,6 +84,7 @@ export function registerIpcHandlers(deps: IpcDependencies): void {
     const png = new Blob([new Uint8Array(image.toPNG())], { type: "image/png" });
     await clipboard.write([new ClipboardItem({ "image/png": png })]);
   });
+  ipcMain.handle(IPC.copyChatPicture, (_event, src: unknown) => copyChatPicture(src));
   ipcMain.handle(IPC.getRules, () => parseRules(deps.store.getSetting(RULES_SETTING)));
   ipcMain.handle(IPC.saveRules, (_event, rules: unknown) => {
     const checked = assertRules(rules);

@@ -688,6 +688,7 @@ export const IPC = {
   addManualEntry: "activity:add-manual-entry",
   deleteManualEntry: "activity:delete-manual-entry",
   copyScreenshot: "screenshots:copy",
+  copyChatPicture: "assistant:copy-picture",
   getRecordings: "recordings:get",
   showRecordingAudio: "recordings:show-audio",
   askAboutCalls: "recordings:ask",
@@ -818,6 +819,8 @@ export interface TimeCenterApi {
   deleteManualEntry(id: number): Promise<void>;
   /** Puts a screenshot on the clipboard at its full, original resolution. */
   copyScreenshot(id: number): Promise<void>;
+  /** Puts a picture shown in a RyanBot reply on the clipboard, at full size, by its address in the chat. */
+  copyChatPicture(src: string): Promise<void>;
   /** The calls recorded on the local day that contains this moment, with their transcripts. */
   getRecordings(at: number): Promise<RecordingsReport>;
   /** Shows a call's audio files in Finder. */
