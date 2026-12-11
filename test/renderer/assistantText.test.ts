@@ -36,6 +36,34 @@ describe("parseAssistantText", () => {
   it("should leave HTML as text", () => {
     expect(parseAssistantText("<b>hi</b>")).toEqual([{ kind: "paragraph", lines: [[{ kind: "plain", text: "<b>hi</b>" }]] }]);
   });
+
+  it("should keep a fenced block exactly as written, with its language, between paragraphs", () => {
+    const reply = "Here it is:\n```TypeScript\nconst a = 1;\n\n  - not a list\n**not bold**\n```\nDone.";
+    expect(parseAssistantText(reply)).toEqual([
+      { kind: "paragraph", lines: [[{ kind: "plain", text: "Here it is:" }]] },
+      { kind: "code", lang: "typescript", text: "const a = 1;\n\n  - not a list\n**not bold**", open: false },
+      { kind: "paragraph", lines: [[{ kind: "plain", text: "Done." }]] },
+    ]);
+  });
+
+  it("should read a mermaid fence, a fence with no language, and a tilde fence", () => {
+    expect(parseAssistantText("```mermaid\ngraph LR\n  A --> B\n```")).toEqual([
+      { kind: "code", lang: "mermaid", text: "graph LR\n  A --> B", open: false },
+    ]);
+    expect(parseAssistantText("```\nplain\n```")).toEqual([{ kind: "code", lang: "", text: "plain", open: false }]);
+    expect(parseAssistantText("~~~sh\nls ```\n~~~")).toEqual([{ kind: "code", lang: "sh", text: "ls ```", open: false }]);
+  });
+
+  it("should show a fence still waiting for its end as an open code block", () => {
+    expect(parseAssistantText("Drawing:\n```mermaid\ngraph TD")).toEqual([
+      { kind: "paragraph", lines: [[{ kind: "plain", text: "Drawing:" }]] },
+      { kind: "code", lang: "mermaid", text: "graph TD", open: true },
+    ]);
+  });
+
+  it("should leave triple backticks inside a line as inline text, not a block", () => {
+    expect(parseAssistantText("Use ```x``` here")[0].kind).toBe("paragraph");
+  });
 });
 
 describe("parseInline", () => {

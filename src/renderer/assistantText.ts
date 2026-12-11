@@ -5,21 +5,47 @@ export interface Inline {
   url?: string;
 }
 
-/** A block of a reply: a paragraph, or a list. */
+/** A block of a reply: a paragraph, a list, or a fenced block of code (a Mermaid diagram when `lang` is "mermaid"). */
 export type TextBlock =
   | { kind: "paragraph"; lines: Inline[][] }
   /** `levels[i]` is how far item i is nested: 0 for a top bullet, 1 for one indented under it, and so on. */
-  | { kind: "list"; ordered: boolean; items: Inline[][]; levels: number[] };
+  | { kind: "list"; ordered: boolean; items: Inline[][]; levels: number[] }
+  /** `lang` is the word after the opening fence, lower-cased ("" when none); `open` while its closing fence hasn't come. */
+  | { kind: "code"; lang: string; text: string; open: boolean };
+
+/** An opening or closing code fence: three or more backticks or tildes, maybe indented, maybe with a language. */
+const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*([\w+#.-]*)[^`]*$/;
 
 /**
- * Reads the little Markdown RyanBot is allowed (**bold**, `code`, lists with "- " or "1. ") into blocks the chat
- * draws as React elements, so nothing it writes is ever put into the page as HTML.
+ * Reads the Markdown RyanBot is allowed (**bold**, `code`, lists with "- " or "1. ", and ``` fenced blocks) into
+ * blocks the chat draws as React elements, so nothing it writes is ever put into the page as HTML. A fence still
+ * open at the end (the reply is still arriving) is a code block all the same.
  * @param text The reply.
  * @returns Its blocks.
  */
 export function parseAssistantText(text: string): TextBlock[] {
   const blocks: TextBlock[] = [];
+  let fence: { marker: string; block: Extract<TextBlock, { kind: "code" }>; lines: string[] } | null = null;
   for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
+    if (fence) {
+      const closing = new RegExp(`^\\s{0,3}${fence.marker[0] === "`" ? "`" : "~"}{${fence.marker.length},}\\s*$`);
+      if (closing.test(line)) {
+        fence.block.text = fence.lines.join("\n");
+        fence.block.open = false;
+        fence = null;
+      } else {
+        fence.lines.push(line);
+        fence.block.text = fence.lines.join("\n");
+      }
+      continue;
+    }
+    const opening = FENCE.exec(line);
+    if (opening) {
+      const block: Extract<TextBlock, { kind: "code" }> = { kind: "code", lang: opening[2].toLowerCase(), text: "", open: true };
+      blocks.push(block);
+      fence = { marker: opening[1], block, lines: [] };
+      continue;
+    }
     const bullet = /^(\s*)[-*•]\s+(.*)$/.exec(line);
     const numbered = /^(\s*)\d+[.)]\s+(.*)$/.exec(line);
     const last = blocks[blocks.length - 1];

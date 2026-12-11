@@ -33,6 +33,7 @@ import { composeChatMessage } from "../shared/chatMessage";
 import { DraftChips, type DraftFile, SentAttachments, forget, readDraftFiles } from "./attachmentUi";
 import { useBotName } from "./botName";
 import { readableError } from "./CalendarSettings";
+import { FencedBlock } from "./CodeBlocks";
 import { DictationButton } from "./DictationButton";
 import { SideResizer } from "./SideResizer";
 import { SIDE_WIDTH_KEY, readSideWidth } from "./sideWidth";
@@ -620,14 +621,16 @@ function Thinking() {
 }
 
 /**
- * RyanBot's words, with its bold, code and lists drawn as such.
+ * RyanBot's words, with its bold, code, lists, code blocks and Mermaid diagrams drawn as such.
  * @param props.text The reply.
  */
 function ReplyText({ text }: { text: string }) {
   return (
     <div className="ryanbot-text">
       {parseAssistantText(text).map((block, at) =>
-        block.kind === "paragraph" ? (
+        block.kind === "code" ? (
+          <FencedBlock key={at} lang={block.lang} text={block.text} open={block.open} />
+        ) : block.kind === "paragraph" ? (
           <p key={at}>
             {block.lines.map((line, index) => (
               <span key={index}>

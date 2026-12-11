@@ -2894,6 +2894,125 @@ button.sprint-status.doing {
   font-size: 12px;
 }
 
+/* Code blocks and Mermaid diagrams (CodeBlocks.tsx). Same look inside Ryan's blue bubbles. */
+.ryanbot-code,
+.ryanbot-diagram {
+  margin: 6px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  overflow: hidden;
+  white-space: normal;
+}
+.ryanbot-code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 6px 3px 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--muted);
+}
+.ryanbot-code-lang { text-transform: lowercase; }
+.ryanbot-code-actions { display: flex; gap: 4px; }
+.ryanbot-code-button {
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.ryanbot-code-button:hover { border-color: var(--line); color: var(--text); }
+.ryanbot-code-note {
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+.ryanbot-code pre,
+.ryanbot-diagram pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  white-space: pre;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ryanbot-text .ryanbot-code pre code,
+.ryanbot-text .ryanbot-diagram pre code,
+.ryanbot-bubble .ryanbot-text .ryanbot-code pre code,
+.ryanbot-bubble .ryanbot-text .ryanbot-diagram pre code {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--text);
+  font-size: 12px;
+}
+.ryanbot-bubble .ryanbot-text .ryanbot-code-button { color: var(--muted); }
+.ryanbot-diagram-picture {
+  padding: 12px;
+  overflow-x: auto;
+  text-align: center;
+}
+.ryanbot-diagram-picture svg { max-width: 100%; height: auto; }
+.ryanbot-diagram-loading { padding: 12px; font-size: 12px; color: var(--muted); }
+
+/* highlight.js colours, light then dark. */
+.ryanbot-code .hljs-keyword,
+.ryanbot-code .hljs-selector-tag,
+.ryanbot-code .hljs-built_in,
+.ryanbot-code .hljs-type { color: #a626a4; }
+.ryanbot-code .hljs-string,
+.ryanbot-code .hljs-regexp,
+.ryanbot-code .hljs-addition,
+.ryanbot-code .hljs-attribute { color: #2f8a3c; }
+.ryanbot-code .hljs-number,
+.ryanbot-code .hljs-literal,
+.ryanbot-code .hljs-symbol { color: #b25d00; }
+.ryanbot-code .hljs-comment,
+.ryanbot-code .hljs-quote { color: #8a8a8e; font-style: italic; }
+.ryanbot-code .hljs-title,
+.ryanbot-code .hljs-section,
+.ryanbot-code .hljs-name,
+.ryanbot-code .hljs-selector-id,
+.ryanbot-code .hljs-selector-class { color: #2f6fed; }
+.ryanbot-code .hljs-attr,
+.ryanbot-code .hljs-variable,
+.ryanbot-code .hljs-template-variable,
+.ryanbot-code .hljs-property { color: #c4362c; }
+.ryanbot-code .hljs-meta { color: #6e6e73; }
+.ryanbot-code .hljs-deletion { color: #c4362c; }
+@media (prefers-color-scheme: dark) {
+  .ryanbot-code .hljs-keyword,
+  .ryanbot-code .hljs-selector-tag,
+  .ryanbot-code .hljs-built_in,
+  .ryanbot-code .hljs-type { color: #d38cf5; }
+  .ryanbot-code .hljs-string,
+  .ryanbot-code .hljs-regexp,
+  .ryanbot-code .hljs-addition,
+  .ryanbot-code .hljs-attribute { color: #8fd18a; }
+  .ryanbot-code .hljs-number,
+  .ryanbot-code .hljs-literal,
+  .ryanbot-code .hljs-symbol { color: #f0b46a; }
+  .ryanbot-code .hljs-comment,
+  .ryanbot-code .hljs-quote { color: #8e8e93; }
+  .ryanbot-code .hljs-title,
+  .ryanbot-code .hljs-section,
+  .ryanbot-code .hljs-name,
+  .ryanbot-code .hljs-selector-id,
+  .ryanbot-code .hljs-selector-class { color: #7aa7ff; }
+  .ryanbot-code .hljs-attr,
+  .ryanbot-code .hljs-variable,
+  .ryanbot-code .hljs-template-variable,
+  .ryanbot-code .hljs-property { color: #ff8a80; }
+  .ryanbot-code .hljs-meta { color: #a1a1a6; }
+  .ryanbot-code .hljs-deletion { color: #ff8a80; }
+}
+
 .ryanbot-steps {
   list-style: none;
   margin: 2px 0 6px;

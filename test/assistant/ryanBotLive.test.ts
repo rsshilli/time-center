@@ -11,6 +11,7 @@ import { Workspace } from "../../src/main/assistant/workspace";
 import { ClaudeCode } from "../../src/main/calendar/ClaudeCode";
 import { Store } from "../../src/main/store/Store";
 import { TodoStore } from "../../src/main/todos/TodoStore";
+import { parseAssistantText } from "../../src/renderer/assistantText";
 
 /**
  * A real RyanBot reply on this Mac, through Claude Code on the signed-in login: costs real usage, so it runs only with
@@ -230,4 +231,55 @@ describe.skipIf(process.env.RYANBOT_LIVE !== "1")("RyanBot live", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   }, 900_000);
+
+  it("should answer a diagram request with a closed mermaid block and code with a fenced language, never ASCII boxes", async () => {
+    const store = new Store(":memory:");
+    const assistant = new AssistantStore(store.db);
+    const dir = mkdtempSync(join(homedir(), ".ryanbot-live-"));
+    const opus = new ClaudeCode("opus");
+    const mcp = new McpServer(TOOLS.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.input_schema })));
+    const bot = new RyanBot({
+      store: assistant,
+      agent: new ClaudeAgent(macAgentDeps(() => opus.launch(), () => opus.forgetLogin())),
+      mcp,
+      workspace: new Workspace(dir),
+      tools: {
+        todos: new TodoStore(store.db),
+        tasks: assistant,
+        workLog: async () => "<work_log/>",
+        askCalls: async () => {
+          throw new Error("not used");
+        },
+        meetings: () => [],
+        sprintTickets: async () => ({ tickets: [], sprints: [], problem: null }),
+        ticketMoves: async () => [],
+        findChat: async () => [],
+        chatUnavailable: () => "not in the test",
+        readChat: async () => "not in the test",
+        now: () => Date.now(),
+      },
+      attachments: { read: () => Buffer.alloc(0), remove: () => {} },
+      carryOut: async () => ({ result: "", url: null }),
+      onChange: () => {},
+      name: () => "RyanBot",
+      now: () => Date.now(),
+    });
+    try {
+      // The request names neither Mermaid nor code fences: the system prompt has to bring them in.
+      const reply = await bot.send(
+        null,
+        "Without using any tools, draw me a diagram of how a pull request goes from a branch to being merged, and show me a small TypeScript function that checks whether a PR is ready to merge.",
+      ).done;
+      console.log("DIAGRAM REPLY:", reply.text);
+      const blocks = parseAssistantText(reply.text);
+      expect(reply.error).toBeNull();
+      expect(blocks.some((block) => block.kind === "code" && block.lang === "mermaid" && !block.open)).toBe(true);
+      expect(blocks.some((block) => block.kind === "code" && ["ts", "typescript"].includes(block.lang))).toBe(true);
+      expect(/[┌┐└┘│─]|\+--/.test(reply.text)).toBe(false);
+    } finally {
+      mcp.close();
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 600_000);
 });
