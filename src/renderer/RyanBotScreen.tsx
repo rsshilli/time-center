@@ -25,7 +25,8 @@ import {
   MAX_TITLE_CHARS,
   REACTIONS,
 } from "../shared/assistant";
-import { parseAssistantText, parseInline, shortWhen, upcomingWhen, type Inline } from "./assistantText";
+import { parseInline, shortWhen, splitReply, upcomingWhen, type Inline } from "./assistantText";
+import { renderMarkdown } from "./markdown";
 import { type CardField, type CardValue, cardFields } from "./cardDetails";
 import { htmlToMarkdown } from "./pasteMarkdown";
 import { ATTACH_ACCEPT, MAX_ATTACHMENTS, type NewAttachment } from "../shared/attachments";
@@ -621,40 +622,19 @@ function Thinking() {
 }
 
 /**
- * RyanBot's words, with its bold, code, lists, code blocks and Mermaid diagrams drawn as such.
+ * RyanBot's words as full Markdown (headings, tables, lists, quotes, links, pictures), with code blocks and Mermaid
+ * diagrams drawn by the chat itself.
  * @param props.text The reply.
  */
 function ReplyText({ text }: { text: string }) {
   return (
     <div className="ryanbot-text">
-      {parseAssistantText(text).map((block, at) =>
-        block.kind === "code" ? (
-          <FencedBlock key={at} lang={block.lang} text={block.text} open={block.open} />
-        ) : block.kind === "paragraph" ? (
-          <p key={at}>
-            {block.lines.map((line, index) => (
-              <span key={index}>
-                {index > 0 && <br />}
-                {inline(line)}
-              </span>
-            ))}
-          </p>
-        ) : block.ordered ? (
-          <ol key={at}>
-            {block.items.map((item, index) => (
-              <li key={index} className={block.levels[index] > 0 ? `level-${block.levels[index]}` : undefined}>
-                {inline(item)}
-              </li>
-            ))}
-          </ol>
+      {splitReply(text).map((part, at) =>
+        part.kind === "code" ? (
+          <FencedBlock key={at} lang={part.lang} text={part.text} open={part.open} />
         ) : (
-          <ul key={at}>
-            {block.items.map((item, index) => (
-              <li key={index} className={block.levels[index] > 0 ? `level-${block.levels[index]}` : undefined}>
-                {inline(item)}
-              </li>
-            ))}
-          </ul>
+          // renderMarkdown escapes raw HTML and runs DOMPurify, so this is the cleaned HTML, never the model's own.
+          <div key={at} className="ryanbot-markdown" dangerouslySetInnerHTML={{ __html: renderMarkdown(part.text) }} />
         ),
       )}
     </div>

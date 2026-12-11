@@ -252,6 +252,8 @@ describe("RyanBot", () => {
     expect(requests[0].disallowedTools).toContain("mcp__claude_ai_Mermaid_Chart");
     expect(requests[0].disallowedTools).toContain("mcp__claude_ai_draw_io");
     expect(requests[0].system).toContain("That block IS your diagram tool");
+    expect(requests[0].system).toContain("![what it shows](/absolute/path.png)");
+    expect(requests[0].system).not.toContain("no headings or tables");
     expect(deps.workspace.ensure).toHaveBeenCalledWith("Jeeves");
   });
 

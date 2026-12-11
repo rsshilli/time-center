@@ -1,13 +1,17 @@
 import { pathToFileURL } from "node:url";
 import { net, protocol } from "electron";
-import { SCREENSHOT_SCHEME } from "../../shared/ipc";
+import { LOCAL_IMAGE_SCHEME, SCREENSHOT_SCHEME } from "../../shared/ipc";
 import type { ActivityStore } from "../activity/ActivityStore";
 
 /**
- * Declares the screenshot URL scheme. Electron requires this before the app is ready.
+ * Declares the screenshot and local-picture URL schemes, in one call: Electron requires this before the app is ready,
+ * and a second call would replace the first.
  */
 export function registerScreenshotScheme(): void {
-  protocol.registerSchemesAsPrivileged([{ scheme: SCREENSHOT_SCHEME, privileges: { standard: true, secure: true } }]);
+  protocol.registerSchemesAsPrivileged([
+    { scheme: SCREENSHOT_SCHEME, privileges: { standard: true, secure: true } },
+    { scheme: LOCAL_IMAGE_SCHEME, privileges: { standard: true, secure: true } },
+  ]);
 }
 
 /**

@@ -92,6 +92,7 @@ import { cleanUpScreenshots } from "./screenshots/cleanUpScreenshots";
 import { captureDisplays, sampleCpuPercent } from "./screenshots/platform";
 import { ScreenCapturer } from "./screenshots/ScreenCapturer";
 import { handleScreenshotScheme, registerScreenshotScheme } from "./screenshots/screenshotProtocol";
+import { handleLocalImageScheme } from "./assistant/localImageProtocol";
 import { enableStartAtLoginOnce } from "./startAtLogin";
 import { SecretStore } from "./store/SecretStore";
 import { Store } from "./store/Store";
@@ -521,6 +522,7 @@ async function main(): Promise<void> {
   });
   tasks.start();
   handleScreenshotScheme(activity);
+  handleLocalImageScheme();
   tray.create();
   recoverRecordings(recordings, transcriber, nameAudio).catch((error: unknown) => {
     console.error("Time Center: couldn't pick up unfinished recordings", error);

@@ -11,7 +11,7 @@ import { Workspace } from "../../src/main/assistant/workspace";
 import { ClaudeCode } from "../../src/main/calendar/ClaudeCode";
 import { Store } from "../../src/main/store/Store";
 import { TodoStore } from "../../src/main/todos/TodoStore";
-import { parseAssistantText } from "../../src/renderer/assistantText";
+import { splitReply } from "../../src/renderer/assistantText";
 
 /**
  * A real RyanBot reply on this Mac, through Claude Code on the signed-in login: costs real usage, so it runs only with
@@ -279,7 +279,7 @@ describe.skipIf(process.env.RYANBOT_LIVE !== "1")("RyanBot live", () => {
         .map((block) => String(block.name));
       console.log("DIAGRAM REPLY:", toolsUsed, reply.text);
       expect(toolsUsed.filter((name) => /mermaid|Bash|Write/i.test(name))).toEqual([]);
-      const blocks = parseAssistantText(reply.text);
+      const blocks = splitReply(reply.text);
       expect(reply.error).toBeNull();
       expect(blocks.some((block) => block.kind === "code" && block.lang === "mermaid" && !block.open)).toBe(true);
       expect(blocks.some((block) => block.kind === "code" && ["ts", "typescript"].includes(block.lang))).toBe(true);

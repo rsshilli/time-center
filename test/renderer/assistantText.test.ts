@@ -1,68 +1,39 @@
 import { describe, expect, it } from "vitest";
-import { parseAssistantText, parseInline, shortWhen, upcomingWhen } from "../../src/renderer/assistantText";
+import { parseInline, shortWhen, splitReply, upcomingWhen } from "../../src/renderer/assistantText";
 
-describe("parseAssistantText", () => {
-  it("should split a reply into paragraphs and lists", () => {
-    expect(parseAssistantText("You spent **6 h** on QI-12.\n\n- Monday 3 h\n- Tuesday 3 h\n1. First\n2. Second\nDone.")).toEqual([
-      { kind: "paragraph", lines: [[{ kind: "plain", text: "You spent " }, { kind: "bold", text: "6 h" }, { kind: "plain", text: " on QI-12." }]] },
-      { kind: "list", ordered: false, items: [[{ kind: "plain", text: "Monday 3 h" }], [{ kind: "plain", text: "Tuesday 3 h" }]], levels: [0, 0] },
-      { kind: "list", ordered: true, items: [[{ kind: "plain", text: "First" }], [{ kind: "plain", text: "Second" }]], levels: [0, 0] },
-      { kind: "paragraph", lines: [[{ kind: "plain", text: "Done." }]] },
-    ]);
+describe("splitReply", () => {
+  it("should keep the Markdown between code blocks whole, headings, lists and tables included", () => {
+    const text = "## Today\nYou spent **6 h**.\n\n| Day | Hours |\n|---|---|\n| Mon | 3 |\n- one\n  - two";
+    expect(splitReply(text)).toEqual([{ kind: "markdown", text }]);
   });
 
-  it("should keep a paragraph's lines together and show a heading as a bold line", () => {
-    expect(parseAssistantText("## Today\nLine two")).toEqual([
-      { kind: "paragraph", lines: [[{ kind: "bold", text: "Today" }], [{ kind: "plain", text: "Line two" }]] },
-    ]);
-  });
-
-  it("should keep nested bullets in their parent's list with how deep each one is", () => {
-    expect(parseAssistantText("- **Truman:** intern\n  - You review his code.\n    - Twice a week\n- Paul")).toEqual([
-      {
-        kind: "list",
-        ordered: false,
-        items: [
-          [{ kind: "bold", text: "Truman:" }, { kind: "plain", text: " intern" }],
-          [{ kind: "plain", text: "You review his code." }],
-          [{ kind: "plain", text: "Twice a week" }],
-          [{ kind: "plain", text: "Paul" }],
-        ],
-        levels: [0, 1, 2, 0],
-      },
-    ]);
-  });
-
-  it("should leave HTML as text", () => {
-    expect(parseAssistantText("<b>hi</b>")).toEqual([{ kind: "paragraph", lines: [[{ kind: "plain", text: "<b>hi</b>" }]] }]);
-  });
-
-  it("should keep a fenced block exactly as written, with its language, between paragraphs", () => {
+  it("should keep a fenced block exactly as written, with its language, between Markdown parts", () => {
     const reply = "Here it is:\n```TypeScript\nconst a = 1;\n\n  - not a list\n**not bold**\n```\nDone.";
-    expect(parseAssistantText(reply)).toEqual([
-      { kind: "paragraph", lines: [[{ kind: "plain", text: "Here it is:" }]] },
+    expect(splitReply(reply)).toEqual([
+      { kind: "markdown", text: "Here it is:" },
       { kind: "code", lang: "typescript", text: "const a = 1;\n\n  - not a list\n**not bold**", open: false },
-      { kind: "paragraph", lines: [[{ kind: "plain", text: "Done." }]] },
+      { kind: "markdown", text: "Done." },
     ]);
   });
 
   it("should read a mermaid fence, a fence with no language, and a tilde fence", () => {
-    expect(parseAssistantText("```mermaid\ngraph LR\n  A --> B\n```")).toEqual([
+    expect(splitReply("```mermaid\ngraph LR\n  A --> B\n```")).toEqual([
       { kind: "code", lang: "mermaid", text: "graph LR\n  A --> B", open: false },
     ]);
-    expect(parseAssistantText("```\nplain\n```")).toEqual([{ kind: "code", lang: "", text: "plain", open: false }]);
-    expect(parseAssistantText("~~~sh\nls ```\n~~~")).toEqual([{ kind: "code", lang: "sh", text: "ls ```", open: false }]);
+    expect(splitReply("```\nplain\n```")).toEqual([{ kind: "code", lang: "", text: "plain", open: false }]);
+    expect(splitReply("~~~sh\nls ```\n~~~")).toEqual([{ kind: "code", lang: "sh", text: "ls ```", open: false }]);
   });
 
   it("should show a fence still waiting for its end as an open code block", () => {
-    expect(parseAssistantText("Drawing:\n```mermaid\ngraph TD")).toEqual([
-      { kind: "paragraph", lines: [[{ kind: "plain", text: "Drawing:" }]] },
+    expect(splitReply("Drawing:\n```mermaid\ngraph TD")).toEqual([
+      { kind: "markdown", text: "Drawing:" },
       { kind: "code", lang: "mermaid", text: "graph TD", open: true },
     ]);
   });
 
-  it("should leave triple backticks inside a line as inline text, not a block", () => {
-    expect(parseAssistantText("Use ```x``` here")[0].kind).toBe("paragraph");
+  it("should leave triple backticks inside a line in the Markdown, and drop blank Markdown between blocks", () => {
+    expect(splitReply("Use ```x``` here")).toEqual([{ kind: "markdown", text: "Use ```x``` here" }]);
+    expect(splitReply("```\na\n```\n\n```\nb\n```").map((part) => part.kind)).toEqual(["code", "code"]);
   });
 });
 

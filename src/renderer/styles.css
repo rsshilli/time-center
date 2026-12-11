@@ -2865,6 +2865,57 @@ button.sprint-status.doing {
   padding-left: 22px;
 }
 
+/* Full Markdown from marked: headings a step above the text, tables that scroll sideways, quotes, pictures. */
+.ryanbot-text h1,
+.ryanbot-text h2,
+.ryanbot-text h3,
+.ryanbot-text h4,
+.ryanbot-text h5,
+.ryanbot-text h6 { margin: 12px 0 6px; line-height: 1.3; }
+.ryanbot-text h1 { font-size: 1.35em; }
+.ryanbot-text h2 { font-size: 1.2em; }
+.ryanbot-text h3 { font-size: 1.08em; }
+.ryanbot-text h4,
+.ryanbot-text h5,
+.ryanbot-text h6 { font-size: 1em; }
+.ryanbot-text > .ryanbot-markdown:first-child > :first-child { margin-top: 0; }
+.ryanbot-text li > p { margin: 0; }
+.ryanbot-text ul ul { list-style-type: circle; }
+.ryanbot-text ul ul ul { list-style-type: square; }
+.ryanbot-text ul ul,
+.ryanbot-text ol ol,
+.ryanbot-text ul ol,
+.ryanbot-text ol ul { margin: 2px 0; }
+.ryanbot-text table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 6px 0 10px;
+  font-size: 0.95em;
+}
+.ryanbot-text th,
+.ryanbot-text td {
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.35));
+  padding: 4px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+.ryanbot-text th { background: rgba(127, 127, 127, 0.12); font-weight: 600; }
+.ryanbot-text blockquote {
+  margin: 6px 0 10px;
+  padding: 2px 12px;
+  border-left: 3px solid rgba(127, 127, 127, 0.45);
+  opacity: 0.9;
+}
+.ryanbot-text hr { border: 0; border-top: 1px solid rgba(127, 127, 127, 0.35); margin: 12px 0; }
+.ryanbot-text img {
+  display: block;
+  max-width: 100%;
+  max-height: 600px;
+  margin: 6px 0;
+  border-radius: 6px;
+}
 /* Nested items sit under their parent with a hollow bullet, as Claude shows them. */
 .ryanbot-text li.level-1 { margin-left: 20px; list-style-type: circle; }
 .ryanbot-text li.level-2 { margin-left: 40px; list-style-type: square; }

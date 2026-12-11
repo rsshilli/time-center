@@ -445,6 +445,18 @@ export interface CalendarStatus {
   meetings: MeetingInfo[];
 }
 
+/** The custom URL scheme RyanBot's replies load pictures on the Mac from (image files in the home folder only). */
+export const LOCAL_IMAGE_SCHEME = "time-center-file";
+
+/**
+ * Builds the address a picture on the Mac is shown from in a RyanBot reply.
+ * @param path The file's path: absolute, "~/…", or a file:// address.
+ * @returns e.g. "time-center-file://local/%2FUsers%2Fryan%2Fa.png".
+ */
+export function localImageUrl(path: string): string {
+  return `${LOCAL_IMAGE_SCHEME}://local/${encodeURIComponent(path)}`;
+}
+
 /** The custom URL scheme the dashboard loads screenshots from. */
 export const SCREENSHOT_SCHEME = "time-center-shot";
 
