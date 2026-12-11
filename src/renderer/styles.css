@@ -2957,6 +2957,8 @@ button.sprint-status.doing {
   padding: 12px;
   overflow-x: auto;
   text-align: center;
+  /* QbDVision's off-white page in light and dark mode alike: diagrams use the brand's dark-on-light colours. */
+  background: #F9F8FF;
 }
 .ryanbot-diagram-picture svg { max-width: 100%; height: auto; }
 .ryanbot-diagram-loading { padding: 12px; font-size: 12px; color: var(--muted); }

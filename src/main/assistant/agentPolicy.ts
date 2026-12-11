@@ -12,10 +12,18 @@ import { type ShellWord, shellSegments } from "./shellWords";
 export const READ_TOOLS = ["WebSearch", "TodoWrite", "ToolSearch", "BashOutput", "KillShell", "ListMcpResourcesTool", "ReadMcpResourceTool"];
 
 /**
+ * Connectors that draw diagrams somewhere other than the chat. Asked for a diagram on 12/11, RyanBot first called
+ * Mermaid Chart (63,000 characters back, then PNG files the chat can't show); with that one tool blocked it went to
+ * draw.io and replied with a link. So whole servers are blocked (a bare server name covers all its tools), plus
+ * Figma's diagram tool, and DIAGRAM_TOOL catches any diagram connector added later. Defined before BLOCKED_TOOLS,
+ * which spreads it.
+ */
+export const DIAGRAM_SERVICES = ["mcp__claude_ai_Mermaid_Chart", "mcp__claude_ai_draw_io", "mcp__claude_ai_Figma__generate_diagram"];
+
+/**
  * Claude Code tools RyanBot never gets: ones that only make sense inside its own terminal or another app, Task,
- * because a helper agent's tool calls have not been shown to come back through the Allow card, and the Mermaid Chart
- * connector: asked for a diagram on 12/11 it called that instead of writing ```mermaid in the reply, got 63,000
- * characters back, and ended up making PNG files the chat can't show. The chat draws ```mermaid itself.
+ * because a helper agent's tool calls have not been shown to come back through the Allow card, and every outside
+ * diagram service (DIAGRAM_SERVICES). The chat draws ```mermaid itself.
  */
 export const BLOCKED_TOOLS = [
   "AskUserQuestion",
@@ -38,9 +46,16 @@ export const BLOCKED_TOOLS = [
   "Workflow",
   "McpTaskCheck",
   "Task",
-  "mcp__claude_ai_Mermaid_Chart__validate_and_render_mermaid_diagram",
+  ...DIAGRAM_SERVICES,
   `mcp__${SERVER_NAME}__approve`,
 ];
+
+/** A connector tool whose name says it draws diagrams. */
+const DIAGRAM_TOOL = /^mcp__.*(diagram|draw_?io|mermaid|plantuml|lucid)/i;
+
+/** What RyanBot reads when it tries one anyway. */
+const DIAGRAM_REFUSAL =
+  "Diagram services are switched off here. Write the diagram as a fenced ```mermaid block in your reply: the chat draws it as a picture in QbDVision's colours.";
 
 /** Claude Code tools that write a file named by file_path or notebook_path. */
 const FILE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
@@ -343,6 +358,10 @@ const HARMLESS_REDIRECT = /^(?:[12]?>>?|&>)(?:&[12]|\/dev\/null)(?=[\s;|&]|$)/;
  * @returns Allow, ask, or deny with the reason RyanBot reads.
  */
 export function permissionNeed(toolName: string, input: Record<string, unknown>, context: PermissionContext): PermissionNeed {
+  // Before YOLO: a diagram drawn elsewhere never shows in the chat, whatever the chat allows.
+  if (DIAGRAM_TOOL.test(toolName)) {
+    return { kind: "deny", message: DIAGRAM_REFUSAL };
+  }
   if (context.scheduled && SCHEDULE_TOOLS.has(toolName)) {
     return { kind: "deny", message: "A scheduled run can't set up or cancel scheduled tasks. Say in your report what you would change, so Ryan can ask." };
   }

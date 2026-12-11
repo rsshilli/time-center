@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import hljs from "highlight.js/lib/common";
 import { cleanDiagramSvg, tooBigToDraw } from "./diagramSafety";
+import { copyDiagramPicture } from "./diagramPicture";
+import { BRAND_DIAGRAM_THEME, BRAND_FONT } from "./diagramTheme";
 
 /** Fences that hold a diagram rather than code. */
 const DIAGRAM_LANGS = new Set(["mermaid"]);
@@ -8,7 +10,7 @@ const DIAGRAM_LANGS = new Set(["mermaid"]);
 /** Counts diagrams drawn, so each gets an id no other has (React's useId has colons mermaid can't use). */
 let diagramCount = 0;
 
-/** The last diagram drawn or being drawn; each draw waits for it, so a theme change can't reach one mid-way. */
+/** The last diagram drawn or being drawn; each draw waits for it, since Mermaid holds one drawing area at a time. */
 let drawing: Promise<unknown> = Promise.resolve();
 
 /**
@@ -37,7 +39,7 @@ export function CodeBlock({ lang, text, note, plain = false }: { lang: string; t
     <div className="ryanbot-code">
       <div className="ryanbot-code-bar">
         <span className="ryanbot-code-lang">{lang === "" ? "text" : lang}</span>
-        <CopyButton text={text} />
+        <CopyButton write={() => navigator.clipboard.writeText(text)} />
       </div>
       {note !== undefined && <div className="ryanbot-code-note">{note}</div>}
       <pre>
@@ -63,15 +65,24 @@ function MermaidDiagram({ text, open }: { text: string; open: boolean }) {
   const [svg, setSvg] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [showSource, setShowSource] = useState(false);
-  const dark = useDarkMode();
+  const pictureRef = useRef<HTMLDivElement>(null);
   const tooBig = tooBigToDraw(text);
+
+  /** Copies the diagram as a picture: what Copy does while the diagram (not its source) is showing. */
+  async function copyPicture() {
+    const drawn = pictureRef.current?.querySelector("svg");
+    if (!drawn) {
+      throw new Error("The diagram isn't drawn yet.");
+    }
+    await copyDiagramPicture(drawn);
+  }
 
   useEffect(() => {
     if (open || tooBig !== null) {
       return;
     }
     let cancelled = false;
-    drawDiagram(text, dark).then(
+    drawDiagram(text).then(
       (drawn) => {
         if (!cancelled) {
           setSvg(drawn);
@@ -88,7 +99,7 @@ function MermaidDiagram({ text, open }: { text: string; open: boolean }) {
     return () => {
       cancelled = true;
     };
-  }, [text, open, dark, tooBig]);
+  }, [text, open, tooBig]);
 
   if (open) {
     return <CodeBlock lang="mermaid" text={text} plain note="Drawing the diagram once it's finished…" />;
@@ -110,7 +121,7 @@ function MermaidDiagram({ text, open }: { text: string; open: boolean }) {
           <button type="button" className="ryanbot-code-button" onClick={() => setShowSource((shown) => !shown)}>
             {showSource ? "Show diagram" : "Show source"}
           </button>
-          <CopyButton text={text} />
+          <CopyButton write={showSource ? () => navigator.clipboard.writeText(text) : copyPicture} />
         </span>
       </div>
       {showSource ? (
@@ -120,40 +131,40 @@ function MermaidDiagram({ text, open }: { text: string; open: boolean }) {
       ) : (
         // Mermaid runs with securityLevel "strict", and cleanDiagramSvg strips links and forms after it; clicks are
         // swallowed as well, so nothing in a diagram can open the browser or submit anything.
-        <div className="ryanbot-diagram-picture" onClickCapture={swallow} onSubmitCapture={swallow} dangerouslySetInnerHTML={{ __html: svg }} />
+        <div ref={pictureRef} className="ryanbot-diagram-picture" onClickCapture={swallow} onSubmitCapture={swallow} dangerouslySetInnerHTML={{ __html: svg }} />
       )}
     </div>
   );
 }
 
 /**
- * A button that puts text on the clipboard and says "Copied" for a moment.
- * @param props.text What to copy.
+ * A button that puts something on the clipboard and says "Copied" for a moment, or "Couldn't copy" if it failed.
+ * @param props.write Puts it on the clipboard.
  */
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
+function CopyButton({ write }: { write: () => Promise<void> }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
 
   useEffect(() => {
-    if (!copied) {
+    if (state === "idle") {
       return;
     }
-    const timer = window.setTimeout(() => setCopied(false), 1500);
+    const timer = window.setTimeout(() => setState("idle"), 1500);
     return () => window.clearTimeout(timer);
-  }, [copied]);
+  }, [state]);
 
-  /** Copies the text; a refused clipboard just leaves the label alone. */
+  /** Copies, then says whether it worked. */
   async function copy() {
     try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
+      await write();
+      setState("copied");
     } catch {
-      setCopied(false);
+      setState("failed");
     }
   }
 
   return (
     <button type="button" className="ryanbot-code-button" onClick={() => void copy()}>
-      {copied ? "Copied" : "Copy"}
+      {state === "copied" ? "Copied" : state === "failed" ? "Couldn't copy" : "Copy"}
     </button>
   );
 }
@@ -164,21 +175,6 @@ function CopyButton({ text }: { text: string }) {
  */
 function swallow(event: { preventDefault: () => void }) {
   event.preventDefault();
-}
-
-/**
- * Follows the Mac's light or dark appearance, so diagrams are redrawn in matching colours when it changes.
- * @returns True in dark mode.
- */
-function useDarkMode(): boolean {
-  const [dark, setDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
-  useEffect(() => {
-    const query = window.matchMedia("(prefers-color-scheme: dark)");
-    const changed = () => setDark(query.matches);
-    query.addEventListener("change", changed);
-    return () => query.removeEventListener("change", changed);
-  }, []);
-  return dark;
 }
 
 /**
@@ -198,13 +194,12 @@ function colour(lang: string, text: string): string | null {
  * Draws Mermaid source as SVG, one diagram at a time. Mermaid is loaded the first time a diagram is needed, so the
  * chat opens as fast as before.
  * @param text The Mermaid source.
- * @param dark True to draw in dark colours.
  * @returns The cleaned SVG markup.
  */
-function drawDiagram(text: string, dark: boolean): Promise<string> {
+function drawDiagram(text: string): Promise<string> {
   const next = drawing.then(
-    () => drawNow(text, dark),
-    () => drawNow(text, dark),
+    () => drawNow(text),
+    () => drawNow(text),
   );
   drawing = next.catch(() => undefined);
   return next;
@@ -212,21 +207,23 @@ function drawDiagram(text: string, dark: boolean): Promise<string> {
 
 /**
  * Draws one diagram in an off-screen box (Mermaid needs it in the page to measure text), then removes the box.
+ * Always in QbDVision's brand colours on the brand's off-white, in dark mode too: the brand has dark text for
+ * light colours only, so the picture keeps its light page the way a slide would.
  * @param text The Mermaid source.
- * @param dark True to draw in dark colours.
  * @returns The cleaned SVG markup.
  */
-async function drawNow(text: string, dark: boolean): Promise<string> {
+async function drawNow(text: string): Promise<string> {
   const mermaid = (await import("mermaid")).default;
   mermaid.initialize({
     startOnLoad: false,
     securityLevel: "strict",
-    theme: dark ? "dark" : "default",
+    theme: "base",
+    themeVariables: BRAND_DIAGRAM_THEME,
     suppressErrorRendering: true,
     // Protected keys: a diagram's own %%{init}%% can't raise them.
     maxTextSize: 20000,
     maxEdges: 300,
-    fontFamily: "-apple-system, BlinkMacSystemFont, sans-serif",
+    fontFamily: BRAND_FONT,
   });
   diagramCount += 1;
   const box = document.createElement("div");

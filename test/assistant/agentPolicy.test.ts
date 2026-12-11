@@ -1343,3 +1343,25 @@ describe("toolTitle", () => {
     expect(toolTitle("mcp__claude-in-chrome__tabs_create_mcp")).toBe("Chrome: tabs create");
   });
 });
+
+describe("permissionNeed for diagram connectors", () => {
+  const guard = { commandProblem: () => null };
+
+  it("should refuse draw.io, Mermaid Chart and Figma diagrams even in a YOLO chat with QbDCode's guard", () => {
+    for (const tool of [
+      "mcp__claude_ai_draw_io__create_diagram",
+      "mcp__claude_ai_draw_io__get_drawio_reference",
+      "mcp__claude_ai_Mermaid_Chart__validate_and_render_mermaid_diagram",
+      "mcp__claude_ai_Figma__generate_diagram",
+      "mcp__claude_ai_Lucidchart__make_chart",
+    ]) {
+      const need = permissionNeed(tool, {}, { ...context, yolo: true, guard });
+      expect(need.kind, tool).toBe("deny");
+      expect(need.kind === "deny" && need.message, tool).toContain("```mermaid");
+    }
+  });
+
+  it("should still allow connector tools that don't draw diagrams", () => {
+    expect(permissionNeed("mcp__claude_ai_Gmail__search_threads", {}, { ...context, yolo: true, guard }).kind).toBe("allow");
+  });
+});
