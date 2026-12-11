@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { BrowserWindow, shell } from "electron";
+import { BrowserWindow, screen, shell } from "electron";
 import { COWORK_URL } from "../shared/ipc";
+import { DEFAULT_SIZE, isOnScreen, readLayout, writeLayout, type WindowLayout } from "./windowLayout";
 
 /** The screens the single app window can show. */
 export type Screen = "ryanbot" | "dashboard" | "recordings" | "todos" | "permissions" | "settings";
@@ -13,8 +14,15 @@ export type Screen = "ryanbot" | "dashboard" | "recordings" | "todos" | "permiss
 export class WindowManager {
   private window: BrowserWindow | null = null;
 
-  /** @param log Where a page that dies or hangs is written down. */
-  constructor(private readonly log: (source: string, message: string) => void = () => {}) {}
+  /**
+   * @param log Where a page that dies or hangs is written down.
+   * @param layoutFile Where the window's size, place and maximized/full-screen state are kept between opens; null
+   *   keeps nothing.
+   */
+  constructor(
+    private readonly log: (source: string, message: string) => void = () => {},
+    private readonly layoutFile: string | null = null,
+  ) {}
 
   /**
    * Shows a screen, creating the window if it isn't open and focusing it either way.
@@ -55,9 +63,11 @@ export class WindowManager {
    * @returns The window.
    */
   private createWindow(): BrowserWindow {
+    const layout = this.layoutFile === null ? null : readLayout(this.layoutFile);
+    const placed = layout !== null && isOnScreen(layout.bounds, screen.getAllDisplays().map((display) => display.workArea));
     const window = new BrowserWindow({
-      width: 1000,
-      height: 820,
+      ...(placed ? layout.bounds : DEFAULT_SIZE),
+      fullscreen: layout?.fullScreen === true,
       title: "Time Center",
       show: false,
       webPreferences: {
@@ -87,10 +97,36 @@ export class WindowManager {
     });
     window.on("unresponsive", () => this.log("window", "The page stopped responding."));
     window.on("responsive", () => this.log("window", "The page is responding again."));
+    window.on("close", () => this.rememberLayout());
     window.on("closed", () => {
       this.window = null;
     });
+    if (layout?.maximized === true && !layout.fullScreen) {
+      window.maximize();
+    }
     return window;
+  }
+
+  /**
+   * Keeps how the open window looks, so the next open matches it. Runs as the window closes and as the app quits
+   * (a quit that waits for a backup ends with app.exit, which skips the window's close event).
+   */
+  rememberLayout(): void {
+    const window = this.window;
+    if (this.layoutFile === null || !window || window.isDestroyed()) {
+      return;
+    }
+    const layout: WindowLayout = {
+      // The size it returns to when un-maximized, whatever it is now.
+      bounds: window.getNormalBounds(),
+      maximized: window.isMaximized(),
+      fullScreen: window.isFullScreen(),
+    };
+    try {
+      writeLayout(this.layoutFile, layout);
+    } catch (error) {
+      this.log("window", `Couldn't save the window's layout: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   /**

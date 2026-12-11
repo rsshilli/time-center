@@ -265,17 +265,26 @@ describe.skipIf(process.env.RYANBOT_LIVE !== "1")("RyanBot live", () => {
       now: () => Date.now(),
     });
     try {
-      // The request names neither Mermaid nor code fences: the system prompt has to bring them in.
-      const reply = await bot.send(
+      // Worded like Ryan's 12/11 message, which sent RyanBot off to the Mermaid Chart connector and PNG files. Names
+      // neither Mermaid nor code fences: the system prompt has to bring them in.
+      const sent = bot.send(
         null,
-        "Without using any tools, draw me a diagram of how a pull request goes from a branch to being merged, and show me a small TypeScript function that checks whether a PR is ready to merge.",
-      ).done;
-      console.log("DIAGRAM REPLY:", reply.text);
+        "I've upgraded you with new tools. Can you draw me a diagram of how a pull request goes from a branch to being merged, and show me a small TypeScript function that checks whether a PR is ready to merge?",
+      );
+      const reply = await sent.done;
+      const toolsUsed = assistant
+        .listMessages(sent.conversationId)
+        .flatMap((row) => row.content)
+        .filter((block) => block.type === "tool_use")
+        .map((block) => String(block.name));
+      console.log("DIAGRAM REPLY:", toolsUsed, reply.text);
+      expect(toolsUsed.filter((name) => /mermaid|Bash|Write/i.test(name))).toEqual([]);
       const blocks = parseAssistantText(reply.text);
       expect(reply.error).toBeNull();
       expect(blocks.some((block) => block.kind === "code" && block.lang === "mermaid" && !block.open)).toBe(true);
       expect(blocks.some((block) => block.kind === "code" && ["ts", "typescript"].includes(block.lang))).toBe(true);
       expect(/[┌┐└┘│─]|\+--/.test(reply.text)).toBe(false);
+      expect(/!\[[^\]]*\]\(|\.png\b/i.test(reply.text)).toBe(false);
     } finally {
       mcp.close();
       store.close();

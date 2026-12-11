@@ -249,6 +249,8 @@ describe("RyanBot", () => {
     expect(requests[0].allowedTools).not.toContain("Read");
     expect(requests[0].disallowedTools).toContain("Task");
     expect(requests[0].disallowedTools).toContain("AskUserQuestion");
+    expect(requests[0].disallowedTools).toContain("mcp__claude_ai_Mermaid_Chart__validate_and_render_mermaid_diagram");
+    expect(requests[0].system).toContain("That block IS your diagram tool");
     expect(deps.workspace.ensure).toHaveBeenCalledWith("Jeeves");
   });
 

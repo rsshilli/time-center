@@ -1,4 +1,6 @@
-export {};
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const made: FakeWindow[] = [];
 
@@ -6,6 +8,10 @@ const made: FakeWindow[] = [];
 class FakeWindow {
   calls: string[] = [];
   destroyed = false;
+  handlers = new Map<string, () => void>();
+  maximized = false;
+  fullScreen: boolean;
+  normalBounds = { x: 40, y: 60, width: 1200, height: 900 };
   webContents = {
     setWindowOpenHandler: () => {},
     on: () => {},
@@ -14,7 +20,8 @@ class FakeWindow {
     },
   };
 
-  constructor() {
+  constructor(readonly options: Record<string, unknown>) {
+    this.fullScreen = options.fullscreen === true;
     made.push(this);
   }
 
@@ -38,18 +45,114 @@ class FakeWindow {
     this.calls.push("focus");
   }
 
+  /** Records maximizing. */
+  maximize(): void {
+    this.calls.push("maximize");
+    this.maximized = true;
+  }
+
+  /** Whether it is maximized. */
+  isMaximized(): boolean {
+    return this.maximized;
+  }
+
+  /** Whether it is full screen. */
+  isFullScreen(): boolean {
+    return this.fullScreen;
+  }
+
+  /** Its un-maximized size and place. */
+  getNormalBounds(): { x: number; y: number; width: number; height: number } {
+    return this.normalBounds;
+  }
+
   /** Whether it was closed. */
   isDestroyed(): boolean {
     return this.destroyed;
   }
 
-  /** Ignores window events. */
-  on(): void {}
+  /** Keeps a window event's handler so a test can fire it. */
+  on(event: string, handler: () => void): void {
+    this.handlers.set(event, handler);
+  }
 }
 
-vi.mock("electron", () => ({ BrowserWindow: FakeWindow, shell: { openExternal: async () => {} } }));
+vi.mock("electron", () => ({
+  BrowserWindow: FakeWindow,
+  shell: { openExternal: async () => {} },
+  screen: { getAllDisplays: () => [{ workArea: { x: 0, y: 25, width: 1728, height: 1092 } }] },
+}));
 
 const { WindowManager } = await import("../src/main/WindowManager");
+
+describe("WindowManager layout", () => {
+  let file: string;
+
+  beforeEach(() => {
+    made.length = 0;
+    file = join(mkdtempSync(join(tmpdir(), "tc-layout-")), "window-layout.json");
+  });
+
+  it("should open at the default size, not maximized, the first time", () => {
+    new WindowManager(() => {}, file).show("todos");
+
+    expect(made[0].options).toMatchObject({ width: 1000, height: 820, fullscreen: false });
+    expect(made[0].calls).not.toContain("maximize");
+  });
+
+  it("should reopen full screen when it was full screen as it closed", () => {
+    const windows = new WindowManager(() => {}, file);
+    windows.show("todos");
+    made[0].fullScreen = true;
+    made[0].handlers.get("close")?.();
+    made[0].destroyed = true;
+
+    windows.show("todos");
+
+    expect(made[1].options).toMatchObject({ fullscreen: true });
+    expect(made[1].calls).not.toContain("maximize");
+  });
+
+  it("should reopen maximized, over its old size, when it was maximized as it closed", () => {
+    const windows = new WindowManager(() => {}, file);
+    windows.show("todos");
+    made[0].maximized = true;
+    made[0].handlers.get("close")?.();
+    made[0].destroyed = true;
+
+    windows.show("todos");
+
+    expect(made[1].options).toMatchObject({ x: 40, y: 60, width: 1200, height: 900, fullscreen: false });
+    expect(made[1].calls.indexOf("maximize")).toBeLessThan(made[1].calls.indexOf("show"));
+  });
+
+  it("should save the layout when the app quits, which can skip the close event", () => {
+    const windows = new WindowManager(() => {}, file);
+    windows.show("todos");
+    made[0].fullScreen = true;
+
+    windows.rememberLayout();
+
+    expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ fullScreen: true, maximized: false });
+  });
+
+  it("should open at the default size when the saved place is on a screen no longer connected", () => {
+    writeFileSync(file, JSON.stringify({ bounds: { x: 4000, y: 100, width: 1200, height: 900 }, maximized: false, fullScreen: false }));
+
+    new WindowManager(() => {}, file).show("todos");
+
+    expect(made[0].options).toMatchObject({ width: 1000, height: 820 });
+    expect(made[0].options.x).toBeUndefined();
+  });
+
+  it("should ignore a damaged layout file", () => {
+    writeFileSync(file, "{ not json");
+
+    new WindowManager(() => {}, file).show("todos");
+
+    expect(made[0].options).toMatchObject({ width: 1000, height: 820, fullscreen: false });
+  });
+});
 
 describe("WindowManager.bringForward", () => {
   beforeEach(() => {

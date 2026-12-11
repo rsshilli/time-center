@@ -241,7 +241,10 @@ async function main(): Promise<void> {
   app.on("child-process-gone", (_event, details) => {
     appLog.write("app", `A ${details.type} process stopped (${details.reason}, exit code ${details.exitCode}).`);
   });
-  const windows = new WindowManager((source, message) => appLog.write(source, message));
+  const windows = new WindowManager(
+    (source, message) => appLog.write(source, message),
+    join(app.getPath("userData"), "window-layout.json"),
+  );
   const backupService = new BackupService(
     store,
     (settings) => new S3ObjectStorage(settings.bucket, settings.region, settings.profile),
@@ -568,6 +571,7 @@ async function main(): Promise<void> {
     // A tray app keeps running with no windows open.
   });
   app.on("before-quit", (event) => {
+    windows.rememberLayout();
     calendar.joins.stop();
     calendar.sync.stop();
     capturer.stop();

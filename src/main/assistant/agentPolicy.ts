@@ -12,8 +12,10 @@ import { type ShellWord, shellSegments } from "./shellWords";
 export const READ_TOOLS = ["WebSearch", "TodoWrite", "ToolSearch", "BashOutput", "KillShell", "ListMcpResourcesTool", "ReadMcpResourceTool"];
 
 /**
- * Claude Code tools RyanBot never gets: ones that only make sense inside its own terminal or another app, and Task,
- * because a helper agent's tool calls have not been shown to come back through the Allow card.
+ * Claude Code tools RyanBot never gets: ones that only make sense inside its own terminal or another app, Task,
+ * because a helper agent's tool calls have not been shown to come back through the Allow card, and the Mermaid Chart
+ * connector: asked for a diagram on 12/11 it called that instead of writing ```mermaid in the reply, got 63,000
+ * characters back, and ended up making PNG files the chat can't show. The chat draws ```mermaid itself.
  */
 export const BLOCKED_TOOLS = [
   "AskUserQuestion",
@@ -36,6 +38,7 @@ export const BLOCKED_TOOLS = [
   "Workflow",
   "McpTaskCheck",
   "Task",
+  "mcp__claude_ai_Mermaid_Chart__validate_and_render_mermaid_diagram",
   `mcp__${SERVER_NAME}__approve`,
 ];
 
