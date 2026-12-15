@@ -395,4 +395,19 @@ export const MIGRATIONS: readonly string[] = [
   -- few words from Haiku) or 'you' (renamed by hand, which nothing overwrites).
   ALTER TABLE assistant_conversations ADD COLUMN title_source TEXT NOT NULL DEFAULT 'first';
   `,
+  `
+  -- The TODO tree: the item a TODO sits under (a project, a doc), or NULL at the top level of its section. Items
+  -- under the same parent keep their order by position. Deleting an item moves its sub-items up (done in code);
+  -- SET NULL is only the backstop.
+  ALTER TABLE todos ADD COLUMN parent_id INTEGER REFERENCES todos (id) ON DELETE SET NULL;
+  `,
+  `
+  -- RyanBot's main chat: the one always at the top, where it posts check-ins, TODO reminders and scheduled-task
+  -- answers. At most one (the index). seen_at is when Ryan last looked at a chat, for its unread dot and for telling
+  -- RyanBot which side chats have replies he hasn't read; every chat counts as read up to now.
+  ALTER TABLE assistant_conversations ADD COLUMN main INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE assistant_conversations ADD COLUMN seen_at TEXT;
+  UPDATE assistant_conversations SET seen_at = updated_at;
+  CREATE UNIQUE INDEX assistant_one_main ON assistant_conversations (main) WHERE main = 1;
+  `,
 ];

@@ -6,6 +6,7 @@ import { escapeMarkdown } from "./todoOrder";
 import { TranscriptTurns } from "./TranscriptTurns";
 import { CatchUpBar } from "./CatchUpBar";
 import { DismissButton } from "./DismissButton";
+import { useAddToTodos } from "./useAddToTodos";
 import { useDismissals } from "./useDismissals";
 
 /** Action items shown, newest first. */
@@ -140,34 +141,20 @@ export function ActionItemList({
   empty: string;
   limit?: number;
 }) {
-  const [added, setAdded] = useState<Set<string>>(new Set());
-  const [problem, setProblem] = useState<string | null>(null);
+  const { add, button, problem } = useAddToTodos();
   const dismissals = useDismissals(items, (item) => ({ recordingId: recording.id, saidAt: item.saidAt, text: item.text }));
 
   /**
-   * Adds an item to the TODO list, linked to this call.
+   * Adds an item to the TODO list, linked to this call, under the open item Claude says it belongs to.
    * @param item The action item.
    * @param key Its key in the list.
    */
-  const addToTodos = async (item: CallRecording["actionItems"][number], key: string) => {
-    // Marked straight away, so a double-click adds it once.
-    setAdded((current) => new Set(current).add(key));
-    try {
-      await window.timeCenter.addTodo({
-        markdown: escapeMarkdown(item.text),
-        section: "work",
-        source: { recordingId: recording.id, title: recording.meetingTitle ?? "Call", saidAt: item.saidAt },
-      });
-      setProblem(null);
-    } catch (error) {
-      setAdded((current) => {
-        const next = new Set(current);
-        next.delete(key);
-        return next;
-      });
-      setProblem(readableError(error));
-    }
-  };
+  const addToTodos = (item: CallRecording["actionItems"][number], key: string) =>
+    add(key, {
+      markdown: escapeMarkdown(item.text),
+      section: "work",
+      source: { recordingId: recording.id, title: recording.meetingTitle ?? "Call", saidAt: item.saidAt },
+    });
 
   return (
     <>
@@ -175,12 +162,13 @@ export function ActionItemList({
       <ul className="action-items">
         {dismissals.shown.slice(0, limit).map((item) => {
           const key = `${item.saidAt}:${item.text}`;
+          const state = button(key);
           return (
             <li key={key}>
               <span className="action-text">{item.text}</span>
               <span className="action-time">{formatClock(item.saidAt)}</span>
-              <button type="button" className="secondary action-add" disabled={added.has(key)} onClick={() => void addToTodos(item, key)}>
-                {added.has(key) ? "Added ✓" : "Add to TODOs"}
+              <button type="button" className="secondary action-add" title={state.title} disabled={state.disabled} onClick={() => void addToTodos(item, key)}>
+                {state.label}
               </button>
               <DismissButton onClick={() => dismissals.dismiss(item)} />
             </li>

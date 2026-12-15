@@ -18,6 +18,8 @@ export interface AssistantIpcDependencies {
   onTasksChanged(): void;
   /** Runs the due tasks now. */
   runDueTasks(): void;
+  /** Runs a check-in in the main chat now. */
+  checkInNow(): Promise<void>;
   /** Where the assistant's name is saved. */
   settings: Pick<Store, "getSetting" | "setSetting">;
   /** Tells the window and the tray the name changed. */
@@ -59,6 +61,10 @@ export function registerAssistantIpc(deps: AssistantIpcDependencies): void {
   ipcMain.handle(IPC.setAssistantModel, (_event, id: unknown, model: unknown) => bot.setModel(assertRowId(id), assertAssistantModel(model)));
   ipcMain.handle(IPC.renameAssistantConversation, (_event, id: unknown, title: unknown) => bot.rename(assertRowId(id), title));
   ipcMain.handle(IPC.setAssistantPinned, (_event, id: unknown, pinned: unknown) => bot.setPinned(assertRowId(id), pinned === true));
+  ipcMain.handle(IPC.getMainAssistantChat, () => bot.mainChat());
+  ipcMain.handle(IPC.markAssistantChatSeen, (_event, id: unknown) => bot.markSeen(assertRowId(id)));
+  ipcMain.handle(IPC.branchAssistantReply, (_event, id: unknown, messageId: unknown) => bot.branch(assertRowId(id), assertRowId(messageId)));
+  ipcMain.handle(IPC.runAssistantCheckIn, () => deps.checkInNow());
   ipcMain.handle(IPC.reactToAssistantMessage, (_event, id: unknown, messageId: unknown, emoji: unknown) =>
     bot.react(assertRowId(id), assertRowId(messageId), emoji),
   );

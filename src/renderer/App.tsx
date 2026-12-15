@@ -5,7 +5,7 @@ import { startOfDay } from "./day";
 import type { Period } from "./period";
 import { PermissionsScreen } from "./PermissionsScreen";
 import { RecordingsScreen } from "./RecordingsScreen";
-import { RyanBotScreen } from "./RyanBotScreen";
+import { NEW_CHAT_HASH, RyanBotScreen } from "./RyanBotScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { TodosScreen } from "./TodosScreen";
 
@@ -79,7 +79,8 @@ export function App() {
           <RyanBotScreen
             conversationId={conversationId}
             onOpen={(id) => {
-              window.location.hash = id === null ? "#/ryanbot" : `#/ryanbot/${id}`;
+              // A bare #/ryanbot opens the main chat, so a new chat has a hash of its own.
+              window.location.hash = id === null ? NEW_CHAT_HASH : `#/ryanbot/${id}`;
             }}
           />
         )}

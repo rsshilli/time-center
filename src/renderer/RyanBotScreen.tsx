@@ -8,6 +8,7 @@ import {
   type CSSProperties,
   type DragEvent,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import {
@@ -26,7 +27,7 @@ import {
   REACTIONS,
 } from "../shared/assistant";
 import { parseInline, shortWhen, splitReply, upcomingWhen, type Inline } from "./assistantText";
-import { renderMarkdown } from "./markdown";
+import { APP_LINK, renderMarkdown } from "./markdown";
 import { type CardField, type CardValue, cardFields } from "./cardDetails";
 import { htmlToMarkdown } from "./pasteMarkdown";
 import { ATTACH_ACCEPT, MAX_ATTACHMENTS, type NewAttachment } from "../shared/attachments";
@@ -38,6 +39,9 @@ import { FencedBlock } from "./CodeBlocks";
 import { DictationButton } from "./DictationButton";
 import { SideResizer } from "./SideResizer";
 import { SIDE_WIDTH_KEY, readSideWidth } from "./sideWidth";
+
+/** The address of a new, empty chat; a bare #/ryanbot opens the main chat instead. */
+export const NEW_CHAT_HASH = "#/ryanbot/new";
 
 /** The drag data type of a chat dragged in the side list, so only those can be dropped on Pinned or Chats. */
 const CHAT_DRAG_TYPE = "application/x-ryanbot-chat";
@@ -130,6 +134,55 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
     void loadThread().catch((caught: unknown) => setError(readableError(caught)));
   }, [conversationId, loadThread]);
 
+  // The tab on its own (the tab bar, the tray) opens the main chat; only "New chat" opens an empty one.
+  useEffect(() => {
+    if (conversationId === null && window.location.hash !== NEW_CHAT_HASH) {
+      window.timeCenter
+        .getMainAssistantChat()
+        .then((id) => {
+          // Replaced rather than added to the history, so Back from the main chat doesn't land here and bounce.
+          if (current.current === null && window.location.hash !== NEW_CHAT_HASH) {
+            window.location.replace(`#/ryanbot/${id}`);
+          }
+        })
+        .catch((caught: unknown) => setError(readableError(caught)));
+    }
+  }, [conversationId]);
+
+  // The open chat counts as read while you can see it: when it's opened or changes, and when the window comes back.
+  useEffect(() => {
+    /** Marks the open chat read, if the window is in front, and redraws the unread dots. */
+    const markSeen = () => {
+      const id = current.current;
+      if (id === null || !thread || thread.conversation.id !== id || document.visibilityState !== "visible" || !document.hasFocus()) {
+        return;
+      }
+      if (!thread.conversation.unread && !conversations.some((conversation) => conversation.id === id && conversation.unread)) {
+        return;
+      }
+      window.timeCenter
+        .markAssistantChatSeen(id)
+        .then(loadLists)
+        .catch((caught: unknown) => setError(readableError(caught)));
+    };
+    markSeen();
+    window.addEventListener("focus", markSeen);
+    return () => window.removeEventListener("focus", markSeen);
+  }, [thread, conversations, loadLists]);
+
+  /**
+   * Turns a reply into a chat of its own and opens it.
+   * @param messageId The reply's turn id.
+   */
+  const branch = async (messageId: number) => {
+    if (conversationId === null) {
+      return;
+    }
+    const id = await window.timeCenter.branchAssistantReply(conversationId, messageId);
+    await loadLists();
+    onOpen(id);
+  };
+
   /**
    * Sends a message in the open conversation, or starts one.
    * @param text What you said.
@@ -196,13 +249,14 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
     }
     await window.timeCenter.deleteAssistantConversation(conversation.id);
     if (conversation.id === conversationId) {
-      onOpen(null);
+      onOpen(await window.timeCenter.getMainAssistantChat());
     }
     await loadLists();
   };
 
-  const pinned = conversations.filter((conversation) => conversation.pinned);
-  const unpinned = conversations.filter((conversation) => !conversation.pinned);
+  const main = conversations.find((conversation) => conversation.main) ?? null;
+  const pinned = conversations.filter((conversation) => conversation.pinned && !conversation.main);
+  const unpinned = conversations.filter((conversation) => !conversation.pinned && !conversation.main);
   const draggingPinned = draggedChat !== null && draggedChat.pinned;
   const draggingUnpinned = draggedChat !== null && !draggedChat.pinned;
   const missing = conversationId !== null && loaded && thread === null;
@@ -213,6 +267,7 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
       style={sideWidth === null ? undefined : ({ "--ryanbot-side": `${sideWidth}px` } as CSSProperties)}
     >
       <aside className="ryanbot-side" ref={side}>
+        {main && <MainChatButton conversation={main} open={main.id === conversationId} onOpen={() => onOpen(main.id)} />}
         <button type="button" className="ryanbot-new" onClick={() => onOpen(null)}>
           ＋ New chat
         </button>
@@ -293,7 +348,7 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
         ) : thread === null ? (
           <div className="ryanbot-thread" />
         ) : (
-          <Conversation thread={thread} onError={setError} onPick={(text) => attempt(() => send(text))} />
+          <Conversation thread={thread} onError={setError} onPick={(text) => attempt(() => send(text))} onBranch={(messageId) => attempt(() => branch(messageId))} />
         )}
         {error && (
           <p className="error" role="alert">
@@ -311,6 +366,7 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
               on={thread.conversation.yolo}
               onChange={(yolo) => attempt(() => window.timeCenter.setAssistantYolo(thread.conversation.id, yolo).then(loadLists))}
             />
+            {thread.conversation.main && <CheckInButton busy={thread.busy} onError={setError} />}
           </div>
         )}
         <Composer
@@ -370,6 +426,56 @@ function ModelPicker({ model, onChange }: { model: AssistantModel; onChange: (mo
 }
 
 /**
+ * The main chat at the top of the side list, above everything else, with a dot when it has news you haven't seen.
+ * @param props.conversation The main chat.
+ * @param props.open Whether it's the chat showing.
+ * @param props.onOpen Opens it.
+ */
+function MainChatButton({ conversation, open, onOpen }: { conversation: AssistantConversation; open: boolean; onOpen: () => void }) {
+  const name = useBotName();
+  return (
+    <button
+      type="button"
+      className={open ? "ryanbot-main-chat active" : "ryanbot-main-chat"}
+      onClick={onOpen}
+      title={`Where ${name} posts your morning brief, check-ins and reminders`}
+    >
+      <span aria-hidden="true">🏠</span>
+      <span className="ryanbot-main-chat-title">{conversation.title}</span>
+      {conversation.unread && <span className="ryanbot-unread" role="img" aria-label="New" />}
+    </button>
+  );
+}
+
+/**
+ * The main chat's "Check in now" button: RyanBot looks through email, Google Chat, side chats and TODOs straight
+ * away instead of waiting for the next hour.
+ * @param props.busy Whether RyanBot is already answering in the main chat.
+ * @param props.onError Shows a problem.
+ */
+function CheckInButton({ busy, onError }: { busy: boolean; onError: (message: string | null) => void }) {
+  const [running, setRunning] = useState(false);
+  return (
+    <button
+      type="button"
+      className="ryanbot-check-in"
+      disabled={busy || running}
+      title="Look through your email, Google Chat, side chats and TODOs now"
+      onClick={() => {
+        onError(null);
+        setRunning(true);
+        window.timeCenter
+          .runAssistantCheckIn()
+          .catch((caught: unknown) => onError(readableError(caught)))
+          .finally(() => setRunning(false));
+      }}
+    >
+      {running ? "Checking in…" : "Check in now"}
+    </button>
+  );
+}
+
+/**
  * The greeting and suggestions on a new chat.
  * @param props.onPick Sends a suggestion.
  */
@@ -401,8 +507,19 @@ function Welcome({ onPick }: { onPick: (text: string) => void }) {
  * @param props.thread The conversation.
  * @param props.onError Shows a problem.
  * @param props.onPick Sends a next step as your message.
+ * @param props.onBranch Turns a reply into a chat of its own.
  */
-function Conversation({ thread, onError, onPick }: { thread: AssistantThread; onError: (message: string | null) => void; onPick: (text: string) => void }) {
+function Conversation({
+  thread,
+  onError,
+  onPick,
+  onBranch,
+}: {
+  thread: AssistantThread;
+  onError: (message: string | null) => void;
+  onPick: (text: string) => void;
+  onBranch: (messageId: number) => void;
+}) {
   const end = useRef<HTMLDivElement>(null);
   const last = thread.turns[thread.turns.length - 1];
   // A reaction being thought about shows the dots on their own, not inside the reply you reacted to.
@@ -413,6 +530,7 @@ function Conversation({ thread, onError, onPick }: { thread: AssistantThread; on
   }, [thread.turns.length, last?.text, last?.steps.length, last?.parts.length, last?.approvals.length, thread.busy]);
   return (
     <div className="ryanbot-thread">
+      {thread.conversation.main && thread.turns.length === 0 && !thread.busy && <MainChatIntro />}
       {thread.turns.map((turn, at) => (
         <Turn
           key={turn.id}
@@ -421,6 +539,7 @@ function Conversation({ thread, onError, onPick }: { thread: AssistantThread; on
           working={thread.busy && !thread.answeringReaction && at === thread.turns.length - 1}
           busy={thread.busy}
           onError={onError}
+          onBranch={() => onBranch(turn.id)}
         />
       ))}
       {offered.length > 0 && (
@@ -447,6 +566,21 @@ function Conversation({ thread, onError, onPick }: { thread: AssistantThread; on
   );
 }
 
+/** What the main chat says before anything has been posted in it. */
+function MainChatIntro() {
+  const name = useBotName();
+  return (
+    <div className="ryanbot-main-intro muted">
+      <p>
+        This is your main chat. On weekdays {name} posts a morning brief at 8:00, then checks in on the hour from 9 to 5 when something new needs
+        you: email you haven't answered, Google Chat waiting on you, side chats with something for you. TODO reminders and scheduled tasks show up
+        here too.
+      </p>
+      <p>Anything worth its own conversation can become one: press "Make this its own chat" under a reply.</p>
+    </div>
+  );
+}
+
 /**
  * One turn: your message on the right (with RyanBot's reaction to it), or RyanBot's reply with what it did, its
  * cards and the reactions you can leave on it.
@@ -455,6 +589,7 @@ function Conversation({ thread, onError, onPick }: { thread: AssistantThread; on
  * @param props.working Whether RyanBot is still writing it.
  * @param props.busy Whether RyanBot is still answering in this chat, so a nudge not read yet may still be.
  * @param props.onError Shows a problem.
+ * @param props.onBranch Turns this reply into a chat of its own.
  */
 function Turn({
   conversationId,
@@ -462,12 +597,14 @@ function Turn({
   working,
   busy,
   onError,
+  onBranch,
 }: {
   conversationId: number;
   turn: AssistantTurn;
   working: boolean;
   busy: boolean;
   onError: (message: string | null) => void;
+  onBranch: () => void;
 }) {
   const name = useBotName();
   if (turn.role === "user") {
@@ -517,7 +654,14 @@ function Turn({
             {turn.error}
           </p>
         )}
-        {turn.text && !working && <ReactionBar conversationId={conversationId} turn={turn} onError={onError} />}
+        {turn.text && !working && (
+          <div className="ryanbot-reply-actions">
+            <ReactionBar conversationId={conversationId} turn={turn} onError={onError} />
+            <button type="button" className="ryanbot-branch" onClick={onBranch} title="Start a new chat with this reply, to make it a project of its own">
+              ↗ Make this its own chat
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -654,7 +798,21 @@ function MarkdownPart({ text }: { text: string }) {
       addPictureCopyButtons(box.current);
     }
   }, [html]);
-  return <div ref={box} className="ryanbot-markdown" dangerouslySetInnerHTML={{ __html: html }} />;
+  return <div ref={box} className="ryanbot-markdown" onClick={followAppLink} dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+/**
+ * Opens a link to another part of the app (`#/ryanbot/12`, `#/todos`) in this window instead of a browser: check-ins
+ * and reminders link to side chats and the TODO tab that way.
+ * @param event The click inside a reply.
+ */
+function followAppLink(event: MouseEvent<HTMLDivElement>): void {
+  const link = (event.target as HTMLElement).closest("a");
+  const href = link?.getAttribute("href") ?? "";
+  if (APP_LINK.test(href)) {
+    event.preventDefault();
+    window.location.hash = href;
+  }
 }
 
 /**
@@ -1104,6 +1262,7 @@ function ChatList({
                 {conversation.yolo && <span aria-label="YOLO on">⚡ </span>}
                 {conversation.title}
               </span>
+              {conversation.unread && <span className="ryanbot-unread" role="img" aria-label="New reply" />}
               <span className="ryanbot-chat-when">{shortWhen(conversation.updatedAt, Date.now())}</span>
             </button>
             <span className="ryanbot-chat-actions">

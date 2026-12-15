@@ -502,8 +502,17 @@ export const TODO_SECTIONS = ["work", "personal"] as const;
 /** Which part of the TODO list an item sits in. */
 export type TodoSection = (typeof TODO_SECTIONS)[number];
 
-/** The items still to do in each section, in order. */
-export type TodoLayout = Record<TodoSection, number[]>;
+/** Where an item still to do sits in the tree: under which item (null at the top level of its section). */
+export interface TodoPlace {
+  id: number;
+  parentId: number | null;
+}
+
+/**
+ * The items still to do in each section, as a tree written out top to bottom: each item comes after the item it's
+ * under, and items under the same item are in their order.
+ */
+export type TodoLayout = Record<TodoSection, TodoPlace[]>;
 
 /** One item on the TODO list. */
 export interface Todo {
@@ -511,6 +520,8 @@ export interface Todo {
   /** The item as Markdown. */
   markdown: string;
   section: TodoSection;
+  /** The item it's under (a project, say); null at the top level of its section. */
+  parentId: number | null;
   createdAt: number;
   /** When it was ticked; null while it's still to do. */
   doneAt: number | null;
@@ -525,6 +536,15 @@ export interface NewTodo {
   markdown: string;
   section: TodoSection;
   source: TodoSource | null;
+  /** The item to put it under, as its first sub-item (it then takes that item's section); absent or null: the top. */
+  parentId?: number | null;
+}
+
+/** The list after adding an item from a call, and where Claude put it. */
+export interface PlacedTodo {
+  todos: Todo[];
+  /** The first line of the item it went under; null when it went at the top. */
+  under: string | null;
 }
 
 /** Something that can be done with an item from its menu, such as making a Jira ticket. */
@@ -699,6 +719,7 @@ export const IPC = {
   restoreSuggestion: "recordings:restore-suggestion",
   getTodos: "todos:get",
   addTodo: "todos:add",
+  addPlacedTodo: "todos:add-placed",
   updateTodo: "todos:update",
   setTodoDone: "todos:set-done",
   arrangeTodos: "todos:arrange",
@@ -736,6 +757,10 @@ export const IPC = {
   setAssistantModel: "assistant:set-model",
   renameAssistantConversation: "assistant:rename",
   setAssistantPinned: "assistant:set-pinned",
+  getMainAssistantChat: "assistant:main-chat",
+  markAssistantChatSeen: "assistant:seen",
+  branchAssistantReply: "assistant:branch",
+  runAssistantCheckIn: "assistant:check-in",
   reactToAssistantMessage: "assistant:react",
   undoAssistantStep: "assistant:undo",
   approveAssistantCard: "assistant:approve",
@@ -841,6 +866,8 @@ export interface TimeCenterApi {
   getTodos(): Promise<Todo[]>;
   /** Adds an item at the top of the list. */
   addTodo(todo: NewTodo): Promise<Todo[]>;
+  /** Adds an item from a call under the open item Claude says it belongs to, or at the top. */
+  addPlacedTodo(todo: NewTodo): Promise<PlacedTodo>;
   /** Replaces an item's text. */
   updateTodo(id: number, markdown: string): Promise<Todo[]>;
   /** Ticks or unticks an item. */
@@ -918,6 +945,14 @@ export interface TimeCenterApi {
   renameAssistantConversation(conversationId: number, title: string): Promise<void>;
   /** Pins a chat to the top of RyanBot's list, or unpins it. */
   setAssistantPinned(conversationId: number, pinned: boolean): Promise<void>;
+  /** The main chat's id (it's started the first time). */
+  getMainAssistantChat(): Promise<number>;
+  /** Notes that you've looked at a chat, so its replies count as read. */
+  markAssistantChatSeen(conversationId: number): Promise<void>;
+  /** Turns one of RyanBot's replies (and the message it answered) into a chat of its own; returns the new chat's id. */
+  branchAssistantReply(conversationId: number, messageId: number): Promise<number>;
+  /** Runs a check-in in the main chat now. */
+  runAssistantCheckIn(): Promise<void>;
   /** Reacts to one of RyanBot's replies with an emoji (null takes yours off); RyanBot is told about a new one. */
   reactToAssistantMessage(conversationId: number, messageId: number, emoji: string | null): Promise<void>;
   /** Takes back a change RyanBot made to your TODOs or tasks. */

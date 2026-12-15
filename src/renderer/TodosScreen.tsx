@@ -1,6 +1,6 @@
 import type { Editor } from "@tiptap/react";
 import { type DragEvent, Fragment, useEffect, useRef, useState } from "react";
-import { TODO_SECTIONS, type Todo, type TodoActionInfo, type TodoDialog, type TodoLayout, type TodoSection } from "../shared/ipc";
+import { TODO_SECTIONS, type Todo, type TodoActionInfo, type TodoDialog, type TodoSection } from "../shared/ipc";
 import { readableError } from "./CalendarSettings";
 import { ChatDialog } from "./ChatDialog";
 import { QbdcodeDialog } from "./QbdcodeDialog";
@@ -10,7 +10,8 @@ import { uniqueSends } from "../shared/sends";
 import { sentUrl } from "./sentUrl";
 import { SprintTickets } from "./SprintTickets";
 import { TodoEditor } from "./TodoEditor";
-import { hasWords, moveTodo, stepProgress } from "./todoOrder";
+import { buildForest, descendantIds, layoutOf, moveInLayout, shownOpen, type TodoDrop, treeRows } from "../shared/todoTree";
+import { hasWords, stepProgress } from "./todoOrder";
 import { describeEmptiedList, describeMissingRows } from "./todoWatch";
 
 /** What the TODO screen needs from the window around it. */
@@ -91,7 +92,7 @@ export function TodosScreen({ onOpenCall }: TodosScreenProps) {
     /** Writes it down if the board shows fewer items than it holds, once per different shortfall. */
     const check = () => {
       // The same items the board draws (sorted by `now`), so a reminder coming due isn't counted as a missing row.
-      const held = (todos ?? []).filter((todo) => todo.doneAt === null && !isWaiting(todo, now)).length;
+      const held = visibleRowCount(shownOpen(todos ?? [], now), readFolded());
       const rows = [...(board.current?.querySelectorAll<HTMLElement>(".todo-row") ?? [])];
       const report = describeMissingRows(held, rows.length, rows.filter((row) => row.getBoundingClientRect().height > 0).length);
       if (report && report !== lastReport.current && document.visibilityState === "visible") {
@@ -128,9 +129,12 @@ export function TodosScreen({ onOpenCall }: TodosScreenProps) {
   if (!todos) {
     return error ? <p className="error">{error}</p> : null;
   }
-  const open = todos.filter((todo) => todo.doneAt === null && !isWaiting(todo, now));
+  const open = shownOpen(todos, now);
+  // The items waiting on a reminder hide everything under them too, so each says how many it carries.
+  const openItems = todos.filter((todo) => todo.doneAt === null);
   const waiting = todos.filter((todo) => todo.doneAt === null && isWaiting(todo, now)).sort((a, b) => (a.remindAt ?? 0) - (b.remindAt ?? 0));
   const done = todos.filter((todo) => todo.doneAt !== null);
+  const doneRows = treeRows(buildForest(done), () => false);
   shown.current = todos.length;
 
   return (
@@ -139,7 +143,8 @@ export function TodosScreen({ onOpenCall }: TodosScreenProps) {
       <p className="lead">
         Type an item and press Enter. Format as you go: **bold**, _italics_, `code`, "- " for a list, "[ ] " (or ☑ Steps)
         for sub-steps to tick off, Tab to nest one. Select words and press ⌘K to link them, or paste an address over them.
-        Drag an item's ⋮⋮ to reorder it or move it between Work and Personal.
+        Drag an item's ⋮⋮ to reorder it or move it between Work and Personal; drop it onto the middle of another item to
+        put it under that one (a project, say), and ▸ folds a project shut.
       </p>
       {error && <p className="error">{error}</p>}
       <div ref={board}>
@@ -153,6 +158,7 @@ export function TodosScreen({ onOpenCall }: TodosScreenProps) {
               <li key={`${todo.id}-waiting`}>
                 <span className="todo-reminder-text">{reminderText(todo.markdown)}</span>
                 <span className="muted">{describeReminder(todo.remindAt ?? now)}</span>
+                <InsideCount count={descendantIds(openItems, todo.id).length} />
                 <button type="button" className="secondary" onClick={() => setChanging(todo)}>
                   Change…
                 </button>
@@ -180,8 +186,8 @@ export function TodosScreen({ onOpenCall }: TodosScreenProps) {
             Done ({done.length})
           </summary>
           <ul className="todo-list">
-            {done.map((todo) => (
-              <TodoRow key={`${todo.id}-done`} todo={todo} actions={actions} update={update} onOpenCall={onOpenCall} showSection />
+            {doneRows.map((row) => (
+              <TodoRow key={`${row.item.id}-done`} todo={row.item} depth={row.depth} actions={actions} update={update} onOpenCall={onOpenCall} showSection={row.depth === 0} />
             ))}
           </ul>
           <button type="button" className="secondary" onClick={() => void update(() => window.timeCenter.clearDoneTodos())}>
@@ -210,23 +216,68 @@ interface RowProps {
   onOpenCall(at: number): void;
 }
 
-/** Where a dragged item is hovering: over an item, or (target null) over a section's empty space. */
-interface DropSpot {
-  section: TodoSection;
-  target: number | null;
+/** Where the folded-shut projects are remembered between visits. */
+const FOLDED_KEY = "todos.folded";
+
+/**
+ * The projects folded shut, as saved.
+ * @returns Their ids.
+ */
+function readFolded(): Set<number> {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(FOLDED_KEY) ?? "[]");
+    return new Set(Array.isArray(saved) ? saved.filter((id): id is number => typeof id === "number") : []);
+  } catch {
+    return new Set();
+  }
 }
 
 /**
- * The items still to do, in their Work and Personal sections. Dragging an item's ⋮⋮ handle onto another item
- * moves it there; onto a section's heading or Add box, to its top; onto its other empty space, to its end.
+ * How many rows the board draws for these items, with these projects folded shut.
+ * @param open The items showing.
+ * @param folded The folded projects.
+ * @returns The row count.
+ */
+function visibleRowCount(open: Todo[], folded: Set<number>): number {
+  return TODO_SECTIONS.reduce((sum, section) => sum + treeRows(buildForest(open.filter((todo) => todo.section === section)), (id) => folded.has(id)).length, 0);
+}
+
+/**
+ * "· 3 items inside" beside an item waiting on a reminder, whose branch is hidden with it; nothing when it has none.
+ * @param props.count How many open items are under it.
+ */
+function InsideCount({ count }: { count: number }) {
+  if (count === 0) {
+    return null;
+  }
+  return <span className="muted">· {count === 1 ? "1 item inside" : `${count} items inside`}</span>;
+}
+
+/**
+ * The items still to do, in their Work and Personal sections, each a tree. Dragging an item's ⋮⋮ handle onto the
+ * top or bottom edge of another item puts it before or after that item; onto its middle, under it. Onto a
+ * section's heading or Add box it goes to the section's top; onto its other empty space, to its end. An item's
+ * branch always moves with it.
  * @param props The items, the menu actions and how to change the list.
  */
 function TodoBoard({ todos, ...rest }: RowProps & { todos: Todo[] }) {
   const [dragging, setDragging] = useState<number | null>(null);
-  const [over, setOver] = useState<DropSpot | null>(null);
-  const layout = Object.fromEntries(
-    TODO_SECTIONS.map((section) => [section, todos.filter((todo) => todo.section === section).map((todo) => todo.id)]),
-  ) as TodoLayout;
+  const [over, setOver] = useState<TodoDrop | null>(null);
+  const [folded, setFolded] = useState<Set<number>>(readFolded);
+  const layout = layoutOf(todos);
+
+  /**
+   * Folds a project shut or open, and remembers it.
+   * @param id The project.
+   */
+  const toggleFold = (id: number) => {
+    const next = new Set(folded);
+    if (!next.delete(id)) {
+      next.add(id);
+    }
+    setFolded(next);
+    localStorage.setItem(FOLDED_KEY, JSON.stringify([...next]));
+  };
 
   /** Forgets the drag, whether it was dropped or let go elsewhere. */
   const endDrag = () => {
@@ -235,25 +286,28 @@ function TodoBoard({ todos, ...rest }: RowProps & { todos: Todo[] }) {
   };
 
   /**
-   * Drops the dragged item and saves the new sections and order.
+   * Drops the dragged item and saves the new tree.
    * @param spot Where it was dropped.
    */
-  const drop = (spot: DropSpot) => {
-    const next = dragging === null ? layout : moveTodo(layout, dragging, spot.section, spot.target);
+  const drop = (spot: TodoDrop) => {
+    const next = dragging === null ? layout : moveInLayout(layout, dragging, spot);
     endDrag();
     if (next !== layout) {
+      if (spot.where === "inside" && spot.target !== null && folded.has(spot.target)) {
+        // Unfolded, so you can see it landed.
+        toggleFold(spot.target);
+      }
       void rest.update(() => window.timeCenter.arrangeTodos(next));
     }
   };
 
   /**
-   * Where a drop on a section's own space lands: its heading and Add box mean the top (taking the first item's
-   * place), anywhere else the end.
+   * Where a drop on a section's own space lands: its heading and Add box mean the top, anywhere else the end.
    * @param section The section.
    * @param atTop Whether it's over the heading or Add box.
    * @returns The spot.
    */
-  const sectionSpot = (section: TodoSection, atTop: boolean): DropSpot => ({ section, target: atTop ? (layout[section][0] ?? null) : null });
+  const sectionSpot = (section: TodoSection, atTop: boolean): TodoDrop => ({ section, target: null, where: atTop ? "before" : "after" });
 
   return (
     <div
@@ -272,6 +326,8 @@ function TodoBoard({ todos, ...rest }: RowProps & { todos: Todo[] }) {
           <TodoSectionView
             section={section}
             todos={todos.filter((todo) => todo.section === section)}
+            folded={folded}
+            onToggleFold={toggleFold}
             {...rest}
             active={dragging !== null}
             dropping={dragging !== null && over?.section === section && over.target === null}
@@ -280,10 +336,10 @@ function TodoBoard({ todos, ...rest }: RowProps & { todos: Todo[] }) {
             dragFor={(todo) => ({
               active: dragging !== null,
               dragging: dragging === todo.id,
-              over: dragging !== null && over?.target === todo.id && dragging !== todo.id,
+              over: dragging !== null && over?.target === todo.id && dragging !== todo.id ? over.where : null,
               onStart: () => setDragging(todo.id),
-              onOver: () => setOver({ section, target: todo.id }),
-              onDrop: () => drop({ section, target: todo.id }),
+              onOver: (where) => setOver({ section, target: todo.id, where }),
+              onDrop: (where) => drop({ section, target: todo.id, where }),
               onEnd: endDrag,
             })}
           />
@@ -297,6 +353,9 @@ function TodoBoard({ todos, ...rest }: RowProps & { todos: Todo[] }) {
 interface SectionProps extends RowProps {
   section: TodoSection;
   todos: Todo[];
+  /** The projects folded shut. */
+  folded: Set<number>;
+  onToggleFold(id: number): void;
   /** Whether one of the list's items is being dragged; other drags (a file from Finder) aren't dropped here. */
   active: boolean;
   /** Whether an item is being dragged over the section's empty space. */
@@ -313,9 +372,10 @@ interface SectionProps extends RowProps {
  * so an item can be dragged into it even when it's empty.
  * @param props The section, its items and how to drag them.
  */
-function TodoSectionView({ section, todos, active, dropping, onOver, onDrop, dragFor, ...rest }: SectionProps) {
+function TodoSectionView({ section, todos, folded, onToggleFold, active, dropping, onOver, onDrop, dragFor, ...rest }: SectionProps) {
   const newItem = useRef<Editor | null>(null);
   const name = SECTION_NAMES[section];
+  const rows = treeRows(buildForest(todos), (id) => folded.has(id));
 
   /**
    * Adds the box's text at the top of this section, then empties the box; if it couldn't be added, the text stays.
@@ -372,8 +432,15 @@ function TodoSectionView({ section, todos, active, dropping, onOver, onDrop, dra
         </p>
       ) : (
         <ul className="todo-list">
-          {todos.map((todo) => (
-            <TodoRow key={`${todo.id}-open`} todo={todo} {...rest} drag={dragFor(todo)} />
+          {rows.map((row) => (
+            <TodoRow
+              key={`${row.item.id}-open`}
+              todo={row.item}
+              depth={row.depth}
+              fold={row.childCount > 0 ? { count: row.childCount, folded: folded.has(row.item.id), toggle: () => onToggleFold(row.item.id) } : undefined}
+              {...rest}
+              drag={dragFor(row.item)}
+            />
           ))}
         </ul>
       )}
@@ -386,19 +453,55 @@ interface DragProps {
   /** Whether one of the list's items is being dragged at all. */
   active: boolean;
   dragging: boolean;
-  over: boolean;
+  /** Where the dragged item would land if let go over this row, or null when it isn't over it. */
+  over: TodoDrop["where"] | null;
   onStart(): void;
-  onOver(): void;
-  onDrop(): void;
+  onOver(where: TodoDrop["where"]): void;
+  onDrop(where: TodoDrop["where"]): void;
   onEnd(): void;
 }
 
+/** The fold toggle of an item with items under it. */
+interface FoldProps {
+  /** How many items are right under it. */
+  count: number;
+  folded: boolean;
+  toggle(): void;
+}
+
+/** How far each level of the tree is indented. */
+const INDENT_PX = 26;
+
 /**
- * One item: its tick box, its text (editable while it's still to do), its section (in the Done fold), where
- * it came from and where it went, and its ⋯ menu.
+ * Which part of a row the pointer is over while dragging: its top quarter means before it, its bottom quarter after
+ * it, and the middle under it.
+ * @param event The drag event over the row.
+ * @returns Where a drop there lands.
+ */
+function dropWhere(event: DragEvent<HTMLElement>): TodoDrop["where"] {
+  const box = event.currentTarget.getBoundingClientRect();
+  const share = box.height > 0 ? (event.clientY - box.top) / box.height : 0.5;
+  if (share < 0.25) {
+    return "before";
+  }
+  return share > 0.75 ? "after" : "inside";
+}
+
+/**
+ * One item: its fold toggle (when items sit under it), tick box, text (editable while it's still to do), section
+ * (at the top of the Done fold), where it came from and where it went, and its ⋯ menu. Indented by how deep it sits.
  * @param props The item and what the row can do.
  */
-function TodoRow({ todo, actions, update, onOpenCall, drag, showSection }: RowProps & { todo: Todo; drag?: DragProps; showSection?: boolean }) {
+function TodoRow({
+  todo,
+  actions,
+  update,
+  onOpenCall,
+  drag,
+  showSection,
+  depth = 0,
+  fold,
+}: RowProps & { todo: Todo; drag?: DragProps; showSection?: boolean; depth?: number; fold?: FoldProps }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [running, setRunning] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -444,10 +547,11 @@ function TodoRow({ todo, actions, update, onOpenCall, drag, showSection }: RowPr
     }
   };
 
-  const classes = ["todo-row", done ? "done" : "", drag?.dragging ? "dragging" : "", drag?.over ? "drop-target" : ""].filter(Boolean).join(" ");
+  const classes = ["todo-row", done ? "done" : "", drag?.dragging ? "dragging" : "", drag?.over ? `drop-${drag.over}` : ""].filter(Boolean).join(" ");
   return (
     <li
       className={classes}
+      style={depth > 0 ? { marginLeft: depth * INDENT_PX } : undefined}
       draggable={Boolean(drag) && handleHeld}
       onDragStart={(event) => {
         event.dataTransfer.effectAllowed = "move";
@@ -458,14 +562,14 @@ function TodoRow({ todo, actions, update, onOpenCall, drag, showSection }: RowPr
           // Stopped here so the section around the row doesn't take the drop for its empty space.
           event.preventDefault();
           event.stopPropagation();
-          drag.onOver();
+          drag.onOver(dropWhere(event));
         }
       }}
       onDrop={(event) => {
         if (drag?.active) {
           event.preventDefault();
           event.stopPropagation();
-          drag.onDrop();
+          drag.onDrop(dropWhere(event));
         }
       }}
       onDragEnd={() => {
@@ -473,6 +577,20 @@ function TodoRow({ todo, actions, update, onOpenCall, drag, showSection }: RowPr
         drag?.onEnd();
       }}
     >
+      {fold ? (
+        <button
+          type="button"
+          className="todo-fold"
+          aria-expanded={!fold.folded}
+          aria-label={fold.folded ? `Show the ${fold.count} items under it` : "Fold the items under it away"}
+          title={fold.folded ? `Show the ${fold.count} items under it` : "Fold away"}
+          onClick={fold.toggle}
+        >
+          {fold.folded ? "▸" : "▾"}
+        </button>
+      ) : (
+        <span className="todo-fold placeholder" />
+      )}
       {drag ? (
         <span className="todo-handle" title="Drag to reorder" onMouseDown={() => setHandleHeld(true)}>
           ⋮⋮
@@ -493,9 +611,14 @@ function TodoRow({ todo, actions, update, onOpenCall, drag, showSection }: RowPr
           editable={!done}
           onSave={(markdown) => update(() => window.timeCenter.updateTodo(todo.id, markdown))}
         />
-        {(showSection || steps || todo.source || todo.sent.length > 0 || running || problem) && (
+        {(showSection || fold?.folded || steps || todo.source || todo.sent.length > 0 || running || problem) && (
           <div className="todo-meta">
             {showSection && <span className={`todo-section-tag ${todo.section}`}>{SECTION_NAMES[todo.section]}</span>}
+            {fold?.folded && (
+              <button type="button" className="link todo-folded-count" onClick={fold.toggle}>
+                {fold.count} {fold.count === 1 ? "item" : "items"} inside
+              </button>
+            )}
             {steps && (
               <span className={steps.done === steps.total ? "todo-steps all-done" : "todo-steps"}>
                 {steps.done} of {steps.total} steps

@@ -256,8 +256,9 @@ export function chatRequest(context: string, spaces: ChatSpace[]): object {
         },
       },
     ],
-    // Bedrock refused a forced tool for Sonnet 5.5 (2026-11-20 probe), so none is forced here; the system prompt asks for it.
-    tool_choice: { type: "auto" },
+    // Forced: ClaudeCode turns a forced tool into the answer's schema. Left to choose ("auto"), the action-item scan's
+    // Sonnet answered in prose and every scan failed (2026-12-14), so this draft is forced the same way.
+    tool_choice: { type: "tool", name: TOOL_NAME },
     messages: [{ role: "user", content: `Your recent Google Chat spaces (name | kind | label):\n${list || "(none)"}\n\n${context}` }],
   };
 }

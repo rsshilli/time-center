@@ -3,7 +3,7 @@ import { type ApprovalDeps, carryOutApproval } from "../../src/main/assistant/ap
 import type { Todo } from "../../src/shared/ipc";
 
 const NOW = new Date(2026, 11, 1, 9).getTime();
-const TODO: Todo = { id: 4, markdown: "Fix the export", section: "work", createdAt: NOW, doneAt: null, source: null, sent: [], remindAt: null };
+const TODO: Todo = { id: 4, markdown: "Fix the export", section: "work", parentId: null, createdAt: NOW, doneAt: null, source: null, sent: [], remindAt: null };
 
 /** Fakes for everything a card can do. */
 function fakes(): ApprovalDeps & { addSent: ReturnType<typeof vi.fn> } {

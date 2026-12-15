@@ -61,6 +61,8 @@ import { AttachmentStore } from "./assistant/AttachmentStore";
 import { shrinkImage } from "./assistant/shrinkImage";
 import { BOT_NAME_SETTING, readBotName } from "../shared/botName";
 import { TaskRunner } from "./assistant/TaskRunner";
+import { CheckIns } from "./assistant/checkIns";
+import { reminderNote, taskAnswerNote } from "./assistant/mainChatNotes";
 import { gateChunkFile, refPath, verdictPath } from "./recording/echoGate";
 import { Permissions, readAutomationStatus, runAppleScript } from "./permissions/Permissions";
 import { RecordingController } from "./recording/RecordingController";
@@ -121,6 +123,7 @@ import { ticketHandoff } from "./todos/ticketHandoff";
 import { reminderText } from "../shared/reminders";
 import { ReminderWatch, remindAction } from "./todos/reminderWatch";
 import { registerTodoIpc } from "./todos/todoIpc";
+import { placeTodo } from "./todos/todoPlacer";
 import { TodoStore } from "./todos/TodoStore";
 import { TrayController } from "./TrayController";
 import { WindowManager, type Screen } from "./WindowManager";
@@ -397,11 +400,14 @@ async function main(): Promise<void> {
   const reminderNotices = new Set<Notification>();
   const reminders = new ReminderWatch({
     store: todoStore,
-    notify: (todo) => showTodoReminder(todo, reminderNotices, () => windows.show("todos")),
+    notify: (todo) => {
+      // Posted first, so a notification that fails to show can't lose it.
+      ryanBot.postNote(reminderNote(todo));
+      showTodoReminder(todo, reminderNotices, () => windows.show("todos"));
+    },
     log: (message) => appLog.write("todos", message),
     now: () => Date.now(),
   });
-  reminders.start();
   registerTodoIpc({
     store: todoStore,
     actions: () => [
@@ -438,6 +444,8 @@ async function main(): Promise<void> {
       now: () => Date.now(),
     }),
     bringBackDue: () => void reminders.checkNow(),
+    place: (todo) =>
+      placeTodo({ model: sonnet, todos: () => todoStore.listTodos(), now: () => Date.now(), log: (message) => appLog.write("todos", message) }, todo),
     now: () => Date.now(),
   });
   const assistantStore = new AssistantStore(store.db);
@@ -499,6 +507,7 @@ async function main(): Promise<void> {
     store: assistantStore,
     onTasksChanged: () => assistantChanged(0),
     runDueTasks: () => void tasks.checkNow(),
+    checkInNow: () => checkIns.runNow(),
     settings: store,
     attachments,
     openPath: (path) => shell.openPath(path),
@@ -515,12 +524,26 @@ async function main(): Promise<void> {
   const tasks = new TaskRunner({
     store: assistantStore,
     bot: ryanBot,
-    notify: (task, conversationId, text, failed, waiting) =>
-      showTaskAnswer(botName(), task.title, text, failed, waiting, taskNotices, () => windows.show("ryanbot", String(conversationId))),
+    notify: (task, conversationId, text, failed, waiting) => {
+      // Posted first, so a notification that fails to show can't lose it.
+      ryanBot.postNote(taskAnswerNote(task.title, conversationId, text, failed, waiting));
+      showTaskAnswer(botName(), task.title, text, failed, waiting, taskNotices, () => windows.show("ryanbot", String(conversationId)));
+    },
     log: (message) => appLog.write("ryanbot", message),
     now: () => Date.now(),
   });
   tasks.start();
+  // Started after RyanBot, since a reminder also posts into its main chat.
+  reminders.start();
+  const checkInNotices = new Set<Notification>();
+  const checkIns = new CheckIns({
+    bot: ryanBot,
+    settings: store,
+    notify: (line, conversationId) => showCheckInNotice(botName(), line, checkInNotices, () => windows.show("ryanbot", String(conversationId))),
+    log: (message) => appLog.write("ryanbot", message),
+    now: () => Date.now(),
+  });
+  checkIns.start();
   handleScreenshotScheme(activity);
   handleLocalImageScheme();
   tray.create();
@@ -583,6 +606,7 @@ async function main(): Promise<void> {
     scheduler.stop();
     reminders.stop();
     tasks.stop();
+    checkIns.stop();
     ryanBotTools.close();
     if (scheduler.isRunning()) {
       // Closing the database under a running backup would leave it half-recorded, so wait for it.
@@ -810,6 +834,24 @@ function showTaskAnswer(name: string, title: string, text: string, failed: boole
     title: failed ? `${name} couldn't do "${title}"` : `${name}: ${title}${needs}`,
     body: body.length > 240 ? `${body.slice(0, 239)}…` : body || "Done.",
   });
+  live.add(notice);
+  notice.on("click", () => {
+    live.delete(notice);
+    onOpen();
+  });
+  notice.on("close", () => live.delete(notice));
+  notice.show();
+}
+
+/**
+ * Shows the line a check-in marked important; clicking it opens the main chat.
+ * @param name The assistant's name, from Settings.
+ * @param line What RyanBot wants Ryan to see.
+ * @param live The notices still showing, which keeps each one's click working until it's gone.
+ * @param onOpen Opens the main chat.
+ */
+function showCheckInNotice(name: string, line: string, live: Set<Notification>, onOpen: () => void): void {
+  const notice = new Notification({ title: name, body: line });
   live.add(notice);
   notice.on("click", () => {
     live.delete(notice);

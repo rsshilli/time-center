@@ -107,7 +107,8 @@ describe("actionItems", () => {
     expect(body.messages[0].content).toContain("[0] 10:00 AM Them: Can you send the keys?");
     expect(body.messages[0].content).toContain("[2] 10:02 AM Them: And the invoice.");
     expect(body.messages[0].content).toContain("- You: send Dana the keys (said at 10:01 AM)");
-    expect(body.tool_choice).toEqual({ type: "auto" });
+    // Forced, so Sonnet can't answer in prose (it did, and every scan failed).
+    expect(body.tool_choice).toEqual({ type: "tool", name: "record_action_items" });
   });
 
   it("should keep earlier items from before the part of a long call that was sent", async () => {

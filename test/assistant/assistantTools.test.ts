@@ -77,6 +77,42 @@ describe("runTool", () => {
     expect(outcome.result).toMatch(new RegExp(`#${hidden} \\[hidden until Tue, Dec 8.*\\] Renew passport`));
   });
 
+  it("should list TODOs as a tree, each inside item indented under its parent", async () => {
+    const deck = add("AI deck");
+    const slide = todos.addTodo({ markdown: "Add a slide", section: "work", source: null, parentId: deck }, NOW);
+
+    const outcome = await runTool(deps, "list_todos", {});
+
+    expect(outcome.result).toContain(`- #${deck} AI deck\n  - #${slide} Add a slide`);
+  });
+
+  it("should mark TODOs hidden with the item they're inside, and say how many went with a ticked project", async () => {
+    const deck = add("AI deck");
+    const inside = todos.addTodo({ markdown: "Add a slide", section: "work", source: null, parentId: deck }, NOW);
+    todos.setReminder(deck, new Date(2026, 11, 8, 9).getTime());
+
+    expect((await runTool(deps, "list_todos", {})).result).toContain(`  - #${inside} [hidden with the item it's inside] Add a slide`);
+    todos.setReminder(deck, null);
+    const ticked = await runTool(deps, "complete_todo", { id: deck, done: true });
+    expect(ticked.result).toBe(`Marked TODO #${deck} done with 1 item inside it.`);
+    expect((await runTool(deps, "list_todos", { include_done: true })).result).toMatch(new RegExp(`- #${deck} \\[done [^\\]]+\\] AI deck\\n  - #${inside} \\[done`));
+  });
+
+  it("should add a TODO inside another, taking its section, and refuse a done one", async () => {
+    const trip = todos.addTodo({ markdown: "Plan the trip", section: "personal", source: null }, NOW);
+
+    const outcome = await runTool(deps, "add_todo", { text: "Book flights", section: "work", under: trip });
+
+    expect(outcome.isError).toBe(false);
+    expect(outcome.result).toContain(`inside #${trip} Plan the trip`);
+    expect(todos.listTodos().find((todo) => todo.markdown === "Book flights")).toMatchObject({ parentId: trip, section: "personal" });
+    todos.setDone(trip, true, NOW);
+    expect((await runTool(deps, "add_todo", { text: "Pack", section: "work", under: trip })).result).toMatch(/is done/);
+    const later = add("Taxes");
+    todos.setReminder(later, new Date(2026, 11, 8, 9).getTime());
+    expect((await runTool(deps, "add_todo", { text: "Find 1099s", section: "work", under: later })).result).toMatch(/is hidden/);
+  });
+
   it("should set a reminder from a local time, and refuse one in the past or on a done TODO", async () => {
     const id = add("Renew passport");
 

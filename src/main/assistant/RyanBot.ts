@@ -7,6 +7,7 @@ import {
   type AssistantThread,
   type AssistantModel,
   type AssistantTurn,
+  type ChatNeedingYou,
   CONVERSATIONS_SHOWN,
   MAX_ASSISTANT_MESSAGE_CHARS,
   MAX_TITLE_CHARS,
@@ -79,6 +80,16 @@ export interface Sent {
   done: Promise<{ text: string; error: string | null; waiting: number }>;
 }
 
+/** A message you sent while a check-in was running, shown as waiting until the check-in is done. */
+interface HeldMessage {
+  /** Its row, shown as waiting meanwhile. */
+  rowId: number;
+  text: string;
+  attachments: readonly AssistantAttachment[];
+  /** Settles its Sent's done with the reply it gets. */
+  resolve(reply: Awaited<Sent["done"]>): void;
+}
+
 /** How you answered an Allow card. */
 type PermissionAnswer = "allow" | "always" | "deny";
 
@@ -91,6 +102,24 @@ const NO_REPLY_WORD = "NO_REPLY";
 
 /** A reply that is only NO_REPLY (a stray full stop or spaces allowed). */
 const NO_REPLY = new RegExp(`^\\s*${NO_REPLY_WORD}\\.?\\s*$`);
+
+/** A morning brief, or a check-in during the day. */
+export type CheckInKind = "brief" | "hourly" | "now";
+
+/** What a check-in answers when there's nothing new; such a check-in leaves nothing in the chat. */
+const NOTHING_NEW_WORD = "NOTHING_NEW";
+
+/** A reply that is only NOTHING_NEW (a full stop, spaces or a reaction tag allowed). */
+const NOTHING_NEW = new RegExp(`^\\s*(?:<react>[^<]*</react>\\s*)?${NOTHING_NEW_WORD}\\.?\\s*$`);
+
+/** How a check-in marks news important enough to pop up: `<notify>…</notify>`, never shown in the chat. */
+const NOTIFY_TAG = /<notify>([\s\S]*?)<\/notify>/g;
+
+/** The longest notification line from a check-in. */
+const MAX_NOTIFY_CHARS = 200;
+
+/** The most of the main chat's last day of posts a check-in is shown, so it doesn't repeat itself. */
+const MAX_RECENT_POSTS_CHARS = 6_000;
 
 /** The longest emoji RyanBot may react with, in UTF-16 units. */
 const MAX_EMOJI_LENGTH = 16;
@@ -153,6 +182,12 @@ export class RyanBot {
   private readonly unsent = new Map<number, Array<{ messageId: number; content: ContentBlock[] }>>();
   /** The nudges each sent message id stands for, until Claude reads it. */
   private readonly sentNudges = new Map<string, { conversationId: number; messageIds: number[] }>();
+  /** Notes for the main chat that arrived while RyanBot was answering there, posted when it's done. */
+  private readonly notes = new Map<number, string[]>();
+  /** Conversations a check-in is running in: it runs without YOLO, and what's posted meanwhile waits for it. */
+  private readonly checkingIn = new Set<number>();
+  /** Messages you sent during a check-in, by conversation: each is answered once the check-in is done. */
+  private readonly held = new Map<number, HeldMessage[]>();
 
   /** @param deps The store, the agent, the tools and what Approve does. */
   constructor(private readonly deps: RyanBotDeps) {}
@@ -177,6 +212,10 @@ export class RyanBot {
     const { store } = this.deps;
     if (conversationId !== null && !store.getConversation(conversationId)) {
       throw new Error("That conversation has been deleted.");
+    }
+    if (conversationId !== null && this.checkingIn.has(conversationId) && !options.scheduled) {
+      // Not a nudge: the check-in runs under its own rules and may be thrown away, so the message waits for it.
+      return { conversationId, done: this.hold(conversationId, text.trim(), attachments) };
     }
     if (conversationId !== null && this.busy.has(conversationId)) {
       const running = this.running.get(conversationId);
@@ -244,12 +283,13 @@ export class RyanBot {
    * @param options scheduled when a recurring task sent it; hidden for a note the chat doesn't show.
    * @returns The conversation, and the reply when it's done.
    */
-  private start(id: number, content: ContentBlock[], options: { scheduled: boolean; hidden: boolean }): Sent {
+  private start(id: number, content: ContentBlock[], options: { scheduled: boolean; hidden: boolean }): Sent & { firstId: number } {
     const { store } = this.deps;
     this.busy.add(id);
     let firstId: number;
     try {
-      const settled = store.unreportedApprovals(id);
+      // A check-in's session is thrown away, so cards you answered are kept for your next message instead.
+      const settled = options.scheduled && options.hidden ? [] : store.unreportedApprovals(id);
       const blocks = settled.length > 0 ? [{ type: "text", text: approvalNote(settled) }, ...content] : content;
       firstId = store.addMessage(id, "user", blocks, this.deps.now(), { scheduled: options.scheduled, hidden: options.hidden });
       store.markReported(settled.map((approval) => approval.id));
@@ -266,10 +306,186 @@ export class RyanBot {
       this.stops.delete(id);
       this.running.delete(id);
       this.forgetNudges(id);
+      // A check-in posts them itself once it has cleared up after itself.
+      if (!this.checkingIn.has(id)) {
+        this.postWaitingNotes(id);
+      }
       this.deps.onChange(id);
     });
     this.running.set(id, done);
-    return { conversationId: id, done };
+    return { conversationId: id, done, firstId };
+  }
+
+  /**
+   * Runs a check-in in the main chat: RyanBot looks at Ryan's email, Google Chat, side chats and TODOs and posts what
+   * he should know. The prompt itself isn't shown. A check-in that finds nothing new (it answers NOTHING_NEW) or
+   * fails leaves nothing behind; one that has news may mark it important with a `<notify>` line.
+   * It runs without YOLO whatever the main chat's switch says, since nobody is watching it. Notes and messages of
+   * yours that arrive meanwhile wait, and are posted and answered once it's done, so clearing up never takes them.
+   * @param kind "brief" for the morning brief, "hourly" for a check-in during the day, "now" for Check in now.
+   * @returns Whether it posted, the line to pop up as a notification (or null), and the error when it failed.
+   * @throws When the main chat is busy with a reply (the check-in is skipped).
+   */
+  async checkIn(kind: CheckInKind): Promise<{ conversationId: number; posted: boolean; notify: string | null; error: string | null }> {
+    const { store } = this.deps;
+    const now = this.deps.now();
+    const id = store.mainConversation(now);
+    if (this.busy.has(id)) {
+      throw new Error(`${this.deps.name()} is answering in the main chat.`);
+    }
+    const prompt = checkInPrompt(kind, now, store.chatsNeedingYou(now), recentPosts(store.listMessages(id), now, this.deps.name()));
+    this.checkingIn.add(id);
+    let answer: Awaited<Sent["done"]>;
+    let firstId: number;
+    try {
+      const sent = this.start(id, [{ type: "text", text: prompt }], { scheduled: true, hidden: true });
+      firstId = sent.firstId;
+      answer = await sent.done;
+    } catch (error) {
+      this.checkingIn.delete(id);
+      this.releaseHeld(id);
+      throw error;
+    }
+    this.checkingIn.delete(id);
+    const held = this.held.get(id) ?? [];
+    for (const message of held) {
+      store.deleteMessage(message.rowId);
+    }
+    const posted = answer.error === null && !NOTHING_NEW.test(answer.text);
+    if (!posted) {
+      store.deleteMessagesFrom(id, firstId);
+    }
+    this.postWaitingNotes(id);
+    this.deps.onChange(id);
+    this.releaseHeld(id);
+    return { conversationId: id, posted, notify: posted ? notifyLine(answer.text) : null, error: answer.error };
+  }
+
+  /**
+   * Keeps a message you sent during a check-in, shown as waiting, until the check-in is done.
+   * @param conversationId The conversation the check-in runs in.
+   * @param text What you said, trimmed.
+   * @param attachments Files sent with it, already saved.
+   * @returns The reply it gets once the check-in is done; never rejects.
+   */
+  private hold(conversationId: number, text: string, attachments: readonly AssistantAttachment[]): Sent["done"] {
+    const content: ContentBlock[] = text === "" ? [] : [{ type: "text", text }];
+    content.push(...attachments.map((attachment) => ({ type: "attachment", ...attachment })));
+    const rowId = this.deps.store.addMessage(conversationId, "user", content, this.deps.now(), { nudge: "waiting" });
+    this.deps.onChange(conversationId);
+    return new Promise((resolve) => {
+      const held = this.held.get(conversationId) ?? [];
+      held.push({ rowId, text, attachments, resolve });
+      this.held.set(conversationId, held);
+    });
+  }
+
+  /**
+   * Sends the messages held during a check-in, now that it's over: the first starts a reply and the rest join it as
+   * nudges, as if they'd been sent just now.
+   * @param conversationId The conversation.
+   */
+  private releaseHeld(conversationId: number): void {
+    const held = this.held.get(conversationId) ?? [];
+    this.held.delete(conversationId);
+    for (const message of held) {
+      try {
+        this.deps.store.deleteMessage(message.rowId);
+        this.send(conversationId, message.text, {}, message.attachments).done.then(message.resolve, (error: unknown) =>
+          message.resolve({ text: "", error: error instanceof Error ? error.message : String(error), waiting: 0 }),
+        );
+      } catch (error) {
+        message.resolve({ text: "", error: error instanceof Error ? error.message : String(error), waiting: 0 });
+      }
+    }
+  }
+
+  /**
+   * Posts a short note into the main chat without asking Claude: a TODO reminder or a scheduled task's answer. A note
+   * that arrives while RyanBot is answering there waits until it's done, so it doesn't land in the middle of a reply.
+   * @param text The note, in Markdown.
+   */
+  postNote(text: string): void {
+    const id = this.deps.store.mainConversation(this.deps.now());
+    const waiting = this.notes.get(id) ?? [];
+    waiting.push(text);
+    this.notes.set(id, waiting);
+    if (!this.busy.has(id)) {
+      this.postWaitingNotes(id);
+    }
+  }
+
+  /**
+   * Saves the notes waiting for a conversation. Each is its own turn (saved as a scheduled reply), and RyanBot is told
+   * about it with your next message there.
+   * @param conversationId The conversation.
+   */
+  private postWaitingNotes(conversationId: number): void {
+    const waiting = this.notes.get(conversationId);
+    if (!waiting || waiting.length === 0) {
+      return;
+    }
+    this.notes.delete(conversationId);
+    for (const text of waiting) {
+      this.deps.store.addMessage(conversationId, "assistant", [{ type: "text", text }], this.deps.now(), { scheduled: true });
+    }
+    this.deps.onChange(conversationId);
+  }
+
+  /**
+   * The main chat's id, started the first time.
+   * @returns It.
+   */
+  mainChat(): number {
+    return this.deps.store.mainConversation(this.deps.now());
+  }
+
+  /**
+   * Notes that Ryan has looked at a chat, so its replies so far count as read.
+   * @param conversationId The conversation.
+   */
+  markSeen(conversationId: number): void {
+    this.deps.store.markSeen(conversationId, this.deps.now());
+  }
+
+  /**
+   * Turns one of RyanBot's replies into a chat of its own, so a topic that came up (in a check-in, say) can become a
+   * project. The new chat starts with that reply and the message it answered, and RyanBot reads them as the chat so
+   * far when you write in it.
+   * @param conversationId The conversation the reply is in.
+   * @param messageId The reply's first message (the turn's id).
+   * @returns The new chat's id.
+   */
+  branch(conversationId: number, messageId: number): number {
+    const { store } = this.deps;
+    if (!store.getConversation(conversationId)) {
+      throw new Error("That chat is gone.");
+    }
+    const turns = toTurns(store.listMessages(conversationId), store.listApprovals(conversationId));
+    const at = turns.findIndex((turn) => turn.id === messageId);
+    const reply = turns[at];
+    if (!reply || reply.role !== "assistant" || reply.text.trim() === "") {
+      throw new Error("Only a reply with words in it can become its own chat.");
+    }
+    // The message it answered is the row just before it, if that's one you typed. A note, or a reply to a hidden
+    // prompt (a check-in, a reaction), answered nothing you can see, so it comes alone.
+    const rows = store.listMessages(conversationId);
+    const before = rows.filter((row) => row.id < messageId).at(-1);
+    const answeredYou = !reply.scheduled && before?.role === "user" && !before.hidden && !before.scheduled;
+    const asked = answeredYou && at > 0 && turns[at - 1].role === "user" && turns[at - 1].id === before.id ? turns[at - 1] : null;
+    const now = this.deps.now();
+    const id = store.createConversation(titleFrom(reply.text), now);
+    if (asked && (asked.text.trim() !== "" || asked.attachments.length > 0)) {
+      const files = asked.attachments.length > 0 ? `\n\n[attached: ${asked.attachments.map((file) => file.name).join(", ")}]` : "";
+      store.addMessage(id, "user", [{ type: "text", text: `${asked.text.trim()}${files}`.trim() }], now);
+    }
+    store.addMessage(id, "assistant", [{ type: "text", text: reply.text }], now);
+    store.setYolo(id, store.yoloFor(conversationId));
+    store.setModel(id, store.modelFor(conversationId));
+    store.markSeen(id, now);
+    void this.giveShortName(id, asked?.text.trim() || reply.text);
+    this.deps.onChange(id);
+    return id;
   }
 
   /**
@@ -337,10 +553,12 @@ export class RyanBot {
   }
 
   /**
-   * The conversations, most recent first.
+   * The conversations: the main chat (started here the first time), then pinned ones, then the rest, most recent
+   * first.
    * @returns Them.
    */
   list(): AssistantConversation[] {
+    this.deps.store.mainConversation(this.deps.now());
     return this.deps.store.listConversations(CONVERSATIONS_SHOWN);
   }
 
@@ -387,8 +605,12 @@ export class RyanBot {
     if (typeof title !== "string" || title.trim() === "" || title.trim().length > MAX_TITLE_CHARS) {
       throw new Error(`Give the chat a name of up to ${MAX_TITLE_CHARS} characters.`);
     }
-    if (!this.deps.store.getConversation(conversationId)) {
+    const chat = this.deps.store.getConversation(conversationId);
+    if (!chat) {
       throw new Error("That chat is gone.");
+    }
+    if (chat.main) {
+      throw new Error("The main chat keeps its name.");
     }
     // Zero-width and text-direction characters could make a name look empty or read backwards.
     const clean = title.replace(/[​-‏‪-‮⁠-⁩﻿]/g, "").trim().replace(/\s+/g, " ");
@@ -465,8 +687,12 @@ export class RyanBot {
    * @param pinned Whether it stays at the top.
    */
   setPinned(conversationId: number, pinned: boolean): void {
-    if (!this.deps.store.getConversation(conversationId)) {
+    const conversation = this.deps.store.getConversation(conversationId);
+    if (!conversation) {
       throw new Error("That chat is gone.");
+    }
+    if (conversation.main) {
+      throw new Error("The main chat always stays at the top.");
     }
     this.deps.store.setPinned(conversationId, pinned);
     this.deps.onChange(conversationId);
@@ -477,6 +703,9 @@ export class RyanBot {
    * @param conversationId The conversation.
    */
   delete(conversationId: number): void {
+    if (this.deps.store.getConversation(conversationId)?.main) {
+      throw new Error("The main chat can't be deleted.");
+    }
     if (this.busy.has(conversationId)) {
       throw new Error(`Wait for ${this.deps.name()} to finish answering before deleting this chat.`);
     }
@@ -689,7 +918,7 @@ export class RyanBot {
     try {
       return await this.deps.agent.run({
         system: systemPrompt(now, this.deps.name(), workspace.dir, workspace.todayNotes(now), workspace.context(now)),
-        content: nudges?.content ?? this.messageContent(rows, resume !== null || turn.scheduled),
+        content: nudges?.content ?? this.messageContent(rows, resume !== null || turn.scheduled, resume !== null && !turn.scheduled),
         uuid: nudges?.uuid,
         onInbox: (nudge) => {
           if (nudge) {
@@ -722,9 +951,11 @@ export class RyanBot {
    * a new session starts in a conversation that already has history.
    * @param rows The conversation's messages.
    * @param alone Whether to send only the latest message (the session already has the rest, or it's a scheduled run).
+   * @param catchUp Whether to put first what was posted since your last message without the session seeing it
+   *   (check-ins, notes), so a reply to a check-in makes sense to it.
    * @returns The Messages API blocks.
    */
-  private messageContent(rows: readonly StoredMessage[], alone: boolean): ContentBlock[] {
+  private messageContent(rows: readonly StoredMessage[], alone: boolean, catchUp = false): ContentBlock[] {
     // A nudge is sent on its own, so the message being answered is the newest one that isn't.
     const latest = [...rows].reverse().find((row) => row.role === "user" && row.error === null && !row.nudge);
     if (!latest) {
@@ -732,7 +963,8 @@ export class RyanBot {
     }
     const [current] = withAttachments([{ role: "user", content: latest.content }], (file) => this.deps.attachments.read(file), failedFiles(rows));
     if (alone) {
-      return current.content;
+      const posted = catchUp ? postedSince(rows, latest.id, this.deps.name()) : "";
+      return posted === "" ? current.content : [{ type: "text", text: posted }, ...current.content];
     }
     const transcript = transcriptOf(
       rows.filter((row) => row.id < latest.id),
@@ -884,7 +1116,8 @@ export class RyanBot {
       allowedInChat: this.allowedInChat.get(turn.conversationId) ?? new Set(),
       alwaysCommands: this.deps.alwaysCommands?.list() ?? [],
       // Read on every call, so switching YOLO off mid-reply takes effect at the next step.
-      yolo: this.deps.store.yoloFor(turn.conversationId),
+      // A check-in runs with nobody watching, reading other people's mail: never YOLO.
+      yolo: this.deps.store.yoloFor(turn.conversationId) && !this.checkingIn.has(turn.conversationId),
       // QbDCode's own guard, reloaded when QbDCode updates it; YOLO falls back to its stricter rules without it.
       guard: this.deps.qbdcodeGuard === undefined ? qbdcodeGuard() : this.deps.qbdcodeGuard(),
     });
@@ -1067,6 +1300,135 @@ export function transcriptOf(rows: readonly StoredMessage[], name: string): stri
 }
 
 /**
+ * What was posted in a chat since Ryan last wrote there, without the Claude Code session seeing it: check-ins and
+ * scheduled runs (each its own run) and notes (reminders, task answers). Sent before his next message, so "do the
+ * first one" after a check-in makes sense.
+ * @param rows The conversation's messages.
+ * @param latestId The message being answered.
+ * @param name The assistant's name.
+ * @returns The note, or "" when nothing was posted.
+ */
+export function postedSince(rows: readonly StoredMessage[], latestId: number, name: string): string {
+  const unseen: StoredMessage[] = [];
+  // Rows after a message of yours that the session saw belong to it; a scheduled message starts a run it didn't see.
+  let inUnseenRun = false;
+  for (const row of rows) {
+    if (row.id >= latestId) {
+      break;
+    }
+    if (row.role === "user") {
+      if (row.scheduled) {
+        inUnseenRun = true;
+      } else if (inUnseenRun && row.nudge) {
+        // A reaction that went into the unseen run as a nudge: still part of it.
+      } else if (row.content.some((block) => block.type === "text" || block.type === "attachment")) {
+        // Something you (or a reaction note) sent the session, which then had everything before it. Tool results are
+        // saved as user rows too but carry no text, so they don't count.
+        inUnseenRun = false;
+        unseen.length = 0;
+      }
+      continue;
+    }
+    if (inUnseenRun || row.scheduled) {
+      unseen.push(row);
+    }
+  }
+  const lines = toTurns(unseen, [])
+    .filter((turn) => turn.text.trim() !== "")
+    .map((turn) => `${name}: ${turn.text.trim()}`);
+  if (lines.length === 0) {
+    return "";
+  }
+  let text = lines.join("\n\n");
+  if (text.length > MAX_TRANSCRIPT_CHARS) {
+    text = `[… earlier part left out]\n${text.slice(-MAX_TRANSCRIPT_CHARS)}`;
+  }
+  return `<posted_since_his_last_message>\nWhile Ryan was away, you posted these in this chat (check-ins, reminders, scheduled answers). His message below may be about them.\n\n${text}\n</posted_since_his_last_message>`;
+}
+
+/**
+ * What RyanBot posted in the main chat in the last day, so a check-in knows what it already said.
+ * @param rows The main chat's messages.
+ * @param now The current time.
+ * @param name The assistant's name.
+ * @returns The posts as text (newest kept when long), or "" when there are none.
+ */
+export function recentPosts(rows: readonly StoredMessage[], now: number, name: string): string {
+  const since = now - 24 * 3_600_000;
+  const lines = toTurns(
+    rows.filter((row) => row.at >= since),
+    [],
+  )
+    .filter((turn) => turn.role === "assistant" && turn.text.trim() !== "")
+    .map((turn) => `[${new Date(turn.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}] ${name}: ${turn.text.trim()}`);
+  const text = lines.join("\n\n");
+  return text.length > MAX_RECENT_POSTS_CHARS ? `[… earlier posts left out]\n${text.slice(-MAX_RECENT_POSTS_CHARS)}` : text;
+}
+
+/**
+ * The message a check-in sends RyanBot: what to look at, how to answer, which side chats need Ryan, and what it
+ * already posted today.
+ * @param kind The morning brief or a check-in during the day.
+ * @param now The current time.
+ * @param chats The side chats that need Ryan.
+ * @param posted What RyanBot already posted in the main chat in the last day.
+ * @returns The prompt.
+ */
+export function checkInPrompt(kind: CheckInKind, now: number, chats: readonly ChatNeedingYou[], posted: string): string {
+  const clock = new Date(now).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  const chatLines = chats.map((chat) => {
+    const needs = [
+      chat.waiting > 0 ? `${chat.waiting === 1 ? "1 card waits" : `${chat.waiting} cards wait`} for his OK` : "",
+      chat.unread ? "a reply he hasn't read" : "",
+    ].filter((part) => part !== "");
+    return `- [${chat.title.replace(/[[\]]/g, "")}](#/ryanbot/${chat.id}): ${needs.join("; ")}`;
+  });
+  return [
+    {
+      brief: `[Morning brief, ${clock}] Time Center sends this on a schedule; Ryan isn't typing it. Your reply goes into his main chat, the first thing he reads today.`,
+      hourly: `[Check-in, ${clock}] Time Center sends this every hour of his work day; Ryan isn't typing it. Your reply goes into his main chat.`,
+      now: `[Check-in, ${clock}] Ryan pressed "Check in now" in his main chat. Your reply goes there.`,
+    }[kind],
+    "",
+    "Look for what Ryan should know or act on:",
+    "- Email he hasn't answered or followed up on, where someone is waiting on him (search Gmail for recent threads whose last message isn't from him; skip newsletters, notifications and automated mail).",
+    "- Google Chat messages waiting on him (read_chat).",
+    "- His RyanBot side chats that need him (listed below).",
+    "- TODOs with reminders due or that look urgent (list_todos), and meetings coming up that need preparing for (list_meetings).",
+    {
+      brief: "Write a short plan for his day: meetings, what's due, and what's waiting on him. Always post the brief.",
+      hourly: `Post only what is new since your earlier posts below, or has become urgent. If nothing is, reply with exactly ${NOTHING_NEW_WORD} and nothing else; nothing is shown to him then.`,
+      now: "Post what is new since your earlier posts below, or has become urgent. If nothing is, say so in one line, with when you last posted.",
+    }[kind],
+    "",
+    "Keep it short: a few bullets, most important first, each saying what to do. Link a side chat as [its name](#/ryanbot/ID) so he can click it.",
+    "If something is important enough to interrupt him (a reply he owes today, a meeting very soon he isn't ready for, something urgent from his manager or a customer), add one line `<notify>what and why, under 100 characters</notify>`. It pops up as a Mac notification and isn't shown in the chat. Leave it out otherwise; most check-ins have none.",
+    "Don't send, change or delete anything during a check-in: report, and offer next steps.",
+    "",
+    "Side chats that need him:",
+    chatLines.length > 0 ? chatLines.join("\n") : "- none",
+    "",
+    "What you already posted in the main chat in the last day (don't repeat it unless something changed):",
+    posted === "" ? "(nothing yet)" : `<earlier_posts>\n${posted}\n</earlier_posts>`,
+  ].join("\n");
+}
+
+/**
+ * The notification line a check-in asked for with `<notify>…</notify>`.
+ * @param text The check-in's reply.
+ * @returns The first line asked for, flattened and cut to MAX_NOTIFY_CHARS, or null when none.
+ */
+export function notifyLine(text: string): string | null {
+  for (const match of text.matchAll(NOTIFY_TAG)) {
+    const line = match[1].replace(/\s+/g, " ").trim();
+    if (line !== "") {
+      return line.length > MAX_NOTIFY_CHARS ? `${line.slice(0, MAX_NOTIFY_CHARS - 1)}…` : line;
+    }
+  }
+  return null;
+}
+
+/**
  * Turns the attachments in the history into what Claude reads: a picture or PDF as itself, after a line naming
  * it, and a text file written out in full. Only the newest pictures and PDFs are sent (at most
  * MAX_MEDIA_IN_HISTORY of them and MAX_MEDIA_BYTES of them, so the request stays under the API's size limit); older
@@ -1223,7 +1585,9 @@ export function toTurns(rows: readonly StoredMessage[], approvals: readonly Stor
       continue;
     }
     let turn = turns[turns.length - 1];
-    if (!turn || turn.role !== "assistant" || afterNote) {
+    // A note posted into the main chat (a reminder, a task's answer) is saved as a scheduled reply: a turn of its own.
+    const note = row.role === "assistant" && row.scheduled;
+    if (!turn || turn.role !== "assistant" || afterNote || note) {
       turn = {
         id: row.id,
         role: "assistant",
@@ -1232,7 +1596,7 @@ export function toTurns(rows: readonly StoredMessage[], approvals: readonly Stor
         steps: [],
         approvals: [],
         error: null,
-        scheduled: false,
+        scheduled: note,
         attachments: [],
         nextSteps: [],
         nudge: null,
@@ -1240,7 +1604,8 @@ export function toTurns(rows: readonly StoredMessage[], approvals: readonly Stor
         parts: [],
       };
       turns.push(turn);
-      afterNote = false;
+      // Whatever RyanBot writes next starts afresh, so nothing joins onto a note.
+      afterNote = note;
     }
     if (row.reaction) {
       turn.reaction = row.reaction;
@@ -1423,7 +1788,7 @@ export function approvalNote(approvals: readonly StoredApproval[]): string {
 function textOf(content: readonly ContentBlock[]): string {
   return content
     .filter((block) => block.type === "text")
-    .map((block) => String(block.text).replace(REACT_TAG, "").trim())
+    .map((block) => String(block.text).replace(REACT_TAG, "").replace(NOTIFY_TAG, "").trim())
     .filter((text) => text !== "")
     .join("\n\n");
 }

@@ -116,6 +116,13 @@ describe("draftChat", () => {
     expect(draft.body).toBe("Ryan asked me to check whether the export fix is ready.");
   });
 
+  it("should force Opus to answer with the message tool, so the reply is never prose", async () => {
+    const model = { invoke: vi.fn(async () => opusReply({ destination: { space: null, person: "Julia" }, alternatives: [], why: "", message: "Hi" })) };
+    await draftChat({ chat: fakeChat(), model, settings: memorySettings(), context: () => "the item", jira: fakeJira() }, todo, delegate);
+    const request = model.invoke.mock.calls[0] as unknown as [{ tool_choice: unknown }];
+    expect(request[0].tool_choice).toEqual({ type: "tool", name: "record_chat_message" });
+  });
+
   it("should turn a person Opus names into your direct message with them when there is one", async () => {
     const model = { invoke: vi.fn(async () => opusReply({ destination: { space: null, person: "Julia" }, alternatives: [], why: "", message: "Is it ready?" })) };
     const draft = await draftChat({ chat: fakeChat(), model, settings: memorySettings(), context: () => "the item", jira: fakeJira() }, todo, delegate);

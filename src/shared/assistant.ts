@@ -23,6 +23,20 @@ export interface AssistantConversation {
   pinned: boolean;
   /** The Claude model that writes its replies. */
   model: AssistantModel;
+  /** The main chat: always at the top, where RyanBot posts check-ins and reminders; it can't be deleted. */
+  main: boolean;
+  /** Whether it has a reply you haven't looked at yet. */
+  unread: boolean;
+}
+
+/** A side chat that needs Ryan, as RyanBot's check-in is told about it. */
+export interface ChatNeedingYou {
+  id: number;
+  title: string;
+  /** Cards waiting for his OK. */
+  waiting: number;
+  /** Whether it has a reply he hasn't looked at. */
+  unread: boolean;
 }
 
 /** The Claude models a chat can run on, by the alias `claude --model` takes for the latest of each, strongest first. */

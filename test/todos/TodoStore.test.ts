@@ -32,12 +32,105 @@ describe("TodoStore", () => {
       .filter((todo) => todo.doneAt === null && todo.section === section)
       .map((todo) => todo.markdown);
 
+  /** A layout section with every item at the top level. */
+  const top = (...ids: number[]) => ids.map((id) => ({ id, parentId: null }));
+
   it("should add each new item at the top and keep its text, section and time", () => {
     add("First");
     const id = add("**Second**", "personal", NOW + MIN);
 
     expect(texts()).toEqual(["**Second**", "First"]);
-    expect(todos.getTodo(id)).toEqual({ id, markdown: "**Second**", section: "personal", createdAt: NOW + MIN, doneAt: null, source: null, sent: [], remindAt: null });
+    expect(todos.getTodo(id)).toEqual({ id, markdown: "**Second**", section: "personal", parentId: null, createdAt: NOW + MIN, doneAt: null, source: null, sent: [], remindAt: null });
+  });
+
+  it("should add an item as the first one under another, in that item's section, and refuse a done or missing parent", () => {
+    const project = add("Project", "personal");
+    const older = todos.addTodo({ markdown: "Older", section: "work", source: null, parentId: project }, NOW);
+    const newer = todos.addTodo({ markdown: "Newer", section: "work", source: null, parentId: project }, NOW);
+
+    expect(todos.getTodo(newer)).toEqual(expect.objectContaining({ parentId: project, section: "personal" }));
+    expect(todos.listTodos().filter((todo) => todo.parentId === project).map((todo) => todo.id)).toEqual([newer, older]);
+    todos.setDone(project, true, NOW);
+    expect(() => todos.addTodo({ markdown: "x", section: "work", source: null, parentId: project }, NOW)).toThrow(/is done/);
+    expect(() => todos.addTodo({ markdown: "x", section: "work", source: null, parentId: 999 }, NOW)).toThrow(/no longer/);
+  });
+
+  it("should save a dragged tree, and refuse one with an item before the item it's under or a parent in the other section", () => {
+    const project = add("Project");
+    const a = add("a");
+    const b = add("b");
+
+    todos.arrange({ work: [{ id: project, parentId: null }, { id: b, parentId: project }, { id: a, parentId: b }], personal: [] }, NOW);
+
+    expect(todos.getTodo(b)?.parentId).toBe(project);
+    expect(todos.getTodo(a)?.parentId).toBe(b);
+    expect(() => todos.arrange({ work: [{ id: a, parentId: project }, { id: project, parentId: null }, { id: b, parentId: null }], personal: [] }, NOW)).toThrow(/changed/);
+    expect(() => todos.arrange({ work: [{ id: project, parentId: null }, { id: b, parentId: null }], personal: [{ id: a, parentId: project }] }, NOW)).toThrow(/changed/);
+  });
+
+  it("should take everything still to do under an item to Done with it, and bring back only what went with it", () => {
+    const project = add("Project");
+    const finishedEarlier = todos.addTodo({ markdown: "Earlier", section: "work", source: null, parentId: project }, NOW);
+    const step = todos.addTodo({ markdown: "Step", section: "work", source: null, parentId: project }, NOW);
+    const inner = todos.addTodo({ markdown: "Inner", section: "work", source: null, parentId: step }, NOW);
+    todos.setDone(finishedEarlier, true, NOW);
+
+    todos.setDone(project, true, NOW + MIN);
+    expect([project, step, inner].map((id) => todos.getTodo(id)?.doneAt)).toEqual([NOW + MIN, NOW + MIN, NOW + MIN]);
+    expect(todos.getTodo(finishedEarlier)?.doneAt).toBe(NOW);
+
+    todos.setDone(project, false, NOW + 2 * MIN);
+    expect([project, step, inner].map((id) => todos.getTodo(id)?.doneAt)).toEqual([null, null, null]);
+    expect(todos.getTodo(finishedEarlier)?.doneAt).toBe(NOW);
+    expect(todos.getTodo(inner)?.parentId).toBe(step);
+  });
+
+  it("should keep the reminders of items ticked along with their project, and ignore ticking a done item again", () => {
+    const project = add("Project");
+    const waiting = todos.addTodo({ markdown: "Waiting", section: "work", source: null, parentId: project }, NOW);
+    const step = todos.addTodo({ markdown: "Step", section: "work", source: null, parentId: project }, NOW);
+    todos.setReminder(waiting, NOW + 60 * MIN);
+
+    todos.setDone(project, true, NOW);
+    todos.setDone(project, true, NOW + MIN);
+    expect(todos.getTodo(project)?.doneAt).toBe(NOW);
+    todos.setDone(project, false, NOW + 2 * MIN);
+
+    expect(todos.getTodo(waiting)).toEqual(expect.objectContaining({ doneAt: null, remindAt: NOW + 60 * MIN }));
+    expect(todos.getTodo(step)?.doneAt).toBeNull();
+  });
+
+  it("should bring a sub-item back at the top level when it's unticked while the item it was under is still done", () => {
+    const project = add("Project");
+    const step = todos.addTodo({ markdown: "Step", section: "work", source: null, parentId: project }, NOW);
+    todos.setDone(project, true, NOW);
+
+    todos.setDone(step, false, NOW + MIN);
+
+    expect(todos.getTodo(step)).toEqual(expect.objectContaining({ doneAt: null, parentId: null }));
+    expect(todos.getTodo(project)?.doneAt).toBe(NOW);
+  });
+
+  it("should move an item's sub-items up to its place when it's deleted", () => {
+    const project = add("Project");
+    const middle = todos.addTodo({ markdown: "Middle", section: "work", source: null, parentId: project }, NOW);
+    const leaf = todos.addTodo({ markdown: "Leaf", section: "work", source: null, parentId: middle }, NOW);
+
+    todos.deleteTodo(middle);
+
+    expect(todos.getTodo(leaf)?.parentId).toBe(project);
+  });
+
+  it("should move items hidden by a reminder along with the branch they're in", () => {
+    const project = add("Project");
+    const waiting = todos.addTodo({ markdown: "Waiting", section: "work", source: null, parentId: project }, NOW);
+    todos.setReminder(waiting, NOW + 60 * MIN);
+
+    todos.arrange({ work: [], personal: top(project) }, NOW);
+    expect(todos.getTodo(waiting)?.section).toBe("personal");
+
+    todos.setReminder(waiting, null);
+    expect(todos.getTodo(waiting)).toEqual(expect.objectContaining({ parentId: project, section: "personal", remindAt: null }));
   });
 
   it("should keep the call an item came from, and the title and time once the call is deleted", () => {
@@ -73,13 +166,13 @@ describe("TodoStore", () => {
     const done = add("done");
     todos.setDone(done, true, NOW);
 
-    todos.arrange({ work: [a, c, b], personal: [] });
+    todos.arrange({ work: top(a, c, b), personal: [] }, NOW);
     expect(texts()).toEqual(["a", "c", "b", "done"]);
 
-    expect(() => todos.arrange({ work: [a, b], personal: [] })).toThrow(/list changed/);
-    expect(() => todos.arrange({ work: [a, b, c, done], personal: [] })).toThrow(/list changed/);
-    expect(() => todos.arrange({ work: [a, a, b], personal: [] })).toThrow(/list changed/);
-    expect(() => todos.arrange({ work: [a, b, c], personal: [c] })).toThrow(/list changed/);
+    expect(() => todos.arrange({ work: top(a, b), personal: [] }, NOW)).toThrow(/list changed/);
+    expect(() => todos.arrange({ work: top(a, b, c, done), personal: [] }, NOW)).toThrow(/list changed/);
+    expect(() => todos.arrange({ work: top(a, a, b), personal: [] }, NOW)).toThrow(/list changed/);
+    expect(() => todos.arrange({ work: top(a, b, c), personal: top(c) }, NOW)).toThrow(/list changed/);
     expect(texts()).toEqual(["a", "c", "b", "done"]);
   });
 
@@ -88,7 +181,7 @@ describe("TodoStore", () => {
     const b = add("b");
     const home = add("home", "personal");
 
-    todos.arrange({ work: [a], personal: [home, b] });
+    todos.arrange({ work: top(a), personal: top(home, b) }, NOW);
 
     expect(inSection("work")).toEqual(["a"]);
     expect(inSection("personal")).toEqual(["home", "b"]);
@@ -154,9 +247,9 @@ describe("TodoStore", () => {
     const a = add("A");
     const b = add("B");
     todos.setReminder(hidden, NOW + 60 * MIN);
-    todos.arrange({ work: [a, b], personal: [] });
+    todos.arrange({ work: top(a, b), personal: [] }, NOW);
     expect(inSection("work").filter((text) => text !== "Hidden")).toEqual(["A", "B"]);
-    expect(() => todos.arrange({ work: [a], personal: [] })).toThrow(/changed/);
+    expect(() => todos.arrange({ work: top(a), personal: [] }, NOW)).toThrow(/changed/);
   });
 
   it("should bring an item back now when its reminder is cleared, and refuse reminders on done or missing items", () => {

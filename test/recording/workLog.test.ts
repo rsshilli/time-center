@@ -25,7 +25,7 @@ function segment(title: string | null, minutes: number, kind: StoredSegment["kin
 
 /** A TODO added and maybe ticked at these times. */
 function todo(markdown: string, createdAt: number, doneAt: number | null): Todo {
-  return { id: 1, markdown, section: "work", createdAt, doneAt, source: null, sent: [], remindAt: null };
+  return { id: 1, markdown, section: "work", parentId: null, createdAt, doneAt, source: null, sent: [], remindAt: null };
 }
 
 describe("readPeriod", () => {
@@ -79,6 +79,18 @@ describe("todosSection", () => {
     );
 
     expect(text).toBe(["TODOs ticked done in this stretch:", "- Ticked now", "TODOs added in this stretch and not yet done:", "- Added now"].join("\n"));
+  });
+
+  it("should say when a TODO was ticked along with the project it's inside", () => {
+    const period = { from: NOW - 60 * MIN, to: NOW + 60 * MIN };
+    const deck = { ...todo("AI deck", NOW - 999 * MIN, NOW), id: 1 };
+    const withIt = { ...todo("Add examples", NOW - 999 * MIN, NOW), id: 2, parentId: 1 };
+    const byItself = { ...todo("Add a slide", NOW - 999 * MIN, NOW - 10 * MIN), id: 3, parentId: 1 };
+
+    const text = todosSection([deck, withIt, byItself], period);
+
+    expect(text).toContain('- Add examples (done with "AI deck")');
+    expect(text).toContain("- Add a slide\n");
   });
 });
 

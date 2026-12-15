@@ -9,6 +9,9 @@ import { localImageUrl } from "../shared/ipc";
  */
 const ALLOWED_URI = /^(?:https?:|mailto:|time-center-file:|data:image\/(?:png|jpe?g|gif|webp);|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i;
 
+/** A link to another part of the app (`#/ryanbot/12`, `#/todos`), which check-ins and reminders write. */
+export const APP_LINK = /^#\/[a-z]+(?:\/\d+)?$/;
+
 /**
  * GitHub-flavoured Markdown with single line breaks kept, as the chat always showed them. Links, pictures and raw
  * HTML go through our own rules below; everything else is marked's.
@@ -23,6 +26,10 @@ const markdown = new Marked({
       const href = linkAddress(token.href);
       if (href === null) {
         return words;
+      }
+      if (APP_LINK.test(href)) {
+        // Opened in this window by the chat's click handler.
+        return `<a href="${escapeHtml(href)}" class="ryanbot-app-link">${words}</a>`;
       }
       // Opens in your browser: the window hands every new-window link to the Mac.
       return `<a href="${escapeHtml(href)}" target="_blank" rel="noreferrer" title="${escapeHtml(href)}">${words}</a>`;
@@ -53,10 +60,11 @@ export function renderMarkdown(text: string): string {
 /**
  * Decides where a link may point.
  * @param href The address as written.
- * @returns The address when it is a web or mail link, else null (the words then show without a link).
+ * @returns The address when it is a web, mail or app link, else null (the words then show without a link).
  */
 function linkAddress(href: string): string | null {
-  return /^(?:https?:\/\/|mailto:)/i.test(href.trim()) ? href.trim() : null;
+  const address = href.trim();
+  return /^(?:https?:\/\/|mailto:)/i.test(address) || APP_LINK.test(address) ? address : null;
 }
 
 /**

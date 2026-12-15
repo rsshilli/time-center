@@ -42,6 +42,7 @@ function todo(markdown = "Send Dana the **test** cards"): Todo {
     id: 1,
     markdown,
     section: "work",
+    parentId: null,
     createdAt: SAID_AT,
     doneAt: null,
     source: { recordingId: 3, title: "Weekly sync", saidAt: SAID_AT },

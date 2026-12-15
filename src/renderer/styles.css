@@ -1462,7 +1462,7 @@ button.action-add {
 
 .todo-row {
   display: grid;
-  grid-template-columns: 18px 20px 1fr auto;
+  grid-template-columns: 14px 18px 20px 1fr auto;
   gap: 8px;
   align-items: start;
   padding: 8px 10px;
@@ -1477,8 +1477,37 @@ button.action-add {
   opacity: 0.4;
 }
 
-.todo-row.drop-target {
+/* Where a dragged item lands: a line above or below the row, or the whole row outlined to go under it. */
+.todo-row.drop-before {
   box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.todo-row.drop-after {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.todo-row.drop-inside {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  border-radius: 6px;
+}
+
+.todo-fold {
+  width: 14px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 24px;
+  cursor: pointer;
+}
+
+.todo-fold:hover {
+  color: var(--text);
+}
+
+.todo-fold.placeholder {
+  cursor: default;
 }
 
 .todo-row.done .ProseMirror {
@@ -2324,6 +2353,84 @@ button.sprint-status.doing {
 .ryanbot-new {
   width: calc(100% - 12px);
   margin-bottom: 14px;
+}
+
+/* The main chat: always first, set apart from the rest of the list. */
+.ryanbot-main-chat {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% - 12px);
+  margin-bottom: 8px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  font-weight: 600;
+  text-align: left;
+}
+
+.ryanbot-main-chat.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.ryanbot-main-chat-title {
+  flex: 1;
+}
+
+/* A reply you haven't seen yet. */
+.ryanbot-unread {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.ryanbot-chat .ryanbot-unread {
+  position: absolute;
+  top: 14px;
+  left: 1px;
+}
+
+.ryanbot-main-intro {
+  max-width: 560px;
+  margin: 24px auto;
+  line-height: 1.5;
+}
+
+.ryanbot-reply-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ryanbot-branch {
+  border: none;
+  background: none;
+  padding: 2px 6px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.ryanbot-turn.assistant:hover .ryanbot-branch,
+.ryanbot-branch:focus-visible {
+  opacity: 1;
+}
+
+.ryanbot-branch:hover {
+  color: var(--accent);
+}
+
+.ryanbot-check-in {
+  flex: none;
+  padding: 6px 12px;
+  border-radius: 10px;
 }
 
 .ryanbot-side-heading {

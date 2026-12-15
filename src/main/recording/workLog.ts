@@ -238,7 +238,14 @@ export function titlesSection(segments: readonly StoredSegment[]): string {
  */
 export function todosSection(todos: readonly Todo[], period: WorkPeriod): string {
   const within = (at: number | null) => at !== null && at >= period.from && at < period.to;
-  const line = (todo: Todo) => `- ${todo.markdown.replace(/\s+/g, " ").trim().slice(0, 200)}`;
+  const text = (todo: Todo) => todo.markdown.replace(/\s+/g, " ").trim().slice(0, 200);
+  const byId = new Map(todos.map((todo) => [todo.id, todo]));
+  // An item ticked by ticking the project it's inside says so, so the summary doesn't count it as separate work.
+  const line = (todo: Todo) => {
+    const parent = todo.parentId === null ? undefined : byId.get(todo.parentId);
+    const withParent = parent && todo.doneAt !== null && parent.doneAt === todo.doneAt;
+    return `- ${text(todo)}${withParent ? ` (done with "${text(parent).slice(0, 80)}")` : ""}`;
+  };
   const done = todos.filter((todo) => within(todo.doneAt));
   const added = todos.filter((todo) => within(todo.createdAt) && !within(todo.doneAt));
   return [

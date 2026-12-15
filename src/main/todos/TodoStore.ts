@@ -1,11 +1,13 @@
 import type { DatabaseSync } from "node:sqlite";
 import { withSend } from "../../shared/sends";
 import { type NewTodo, TODO_SECTIONS, type Todo, type TodoLayout, type TodoSent } from "../../shared/ipc";
+import { descendantIds, shownOpen } from "../../shared/todoTree";
 
 /**
- * The todos table (migrations 13, 16, 22): your TODO list. Items still to do are kept in your order (position)
- * within their section (Work or Personal); done items sort after them, most recently done first. An item with
- * a reminder (remind_at) is hidden until it's due.
+ * The todos table (migrations 13, 16, 22 and the TODO tree's): your TODO list, a tree. Each item sits under
+ * another (parent_id) or at the top level of its section (Work or Personal); items beside each other keep your
+ * order (position). Done items sort after the rest, most recently done first. An item with a reminder
+ * (remind_at) is hidden until it's due, with everything under it.
  */
 export class TodoStore {
   /** @param db The open database. */
@@ -39,14 +41,22 @@ export class TodoStore {
    * @returns Its id.
    */
   addTodo(todo: NewTodo, now: number): number {
+    const parent = todo.parentId === undefined || todo.parentId === null ? null : this.getTodo(todo.parentId);
+    if (parent && parent.doneAt !== null) {
+      throw new Error("The item to put it under is done.");
+    }
+    if (todo.parentId !== undefined && todo.parentId !== null && !parent) {
+      throw new Error("The item to put it under is no longer on your list.");
+    }
     const result = this.db
       .prepare(
-        `INSERT INTO todos (markdown, section, position, created_at, source_recording_id, source_title, source_said_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO todos (markdown, section, parent_id, position, created_at, source_recording_id, source_title, source_said_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         todo.markdown,
-        todo.section,
+        parent?.section ?? todo.section,
+        parent?.id ?? null,
         this.topPosition() - 1,
         new Date(now).toISOString(),
         todo.source?.recordingId ?? null,
@@ -66,52 +76,80 @@ export class TodoStore {
   }
 
   /**
-   * Ticks or unticks an item. An unticked item goes back to the top of the list.
+   * Ticks or unticks an item. Ticking one takes everything still to do under it to Done with it. Unticking brings
+   * back the items that went with it (not ones you'd ticked before) to the top of where it sat; if the item it was
+   * under is done, it comes back at the top level.
    * @param id The item.
    * @param done Whether it's done.
    * @param now When.
    */
   setDone(id: number, done: boolean, now: number): void {
-    const changes = done
-      ? this.db.prepare("UPDATE todos SET done_at = ?, remind_at = NULL WHERE id = ?").run(new Date(now).toISOString(), id).changes
-      : this.db.prepare("UPDATE todos SET done_at = NULL, position = ? WHERE id = ?").run(this.topPosition() - 1, id).changes;
-    this.assertChanged(changes);
+    const todo = this.getTodo(id);
+    if (!todo) {
+      throw new Error("That item is no longer on your list.");
+    }
+    if (done && todo.doneAt !== null) {
+      // Ticking again would give it a new done time, and unticking it would then leave behind what went with it.
+      return;
+    }
+    const all = this.listTodos();
+    const branch = descendantIds(all, id).map((childId) => all.find((item) => item.id === childId) as Todo);
+    this.inTransaction(() => {
+      if (done) {
+        const at = new Date(now).toISOString();
+        this.db.prepare("UPDATE todos SET done_at = ?, remind_at = NULL WHERE id = ?").run(at, id);
+        // Items going along with it keep their own reminders, so unticking the branch brings them back as they were.
+        const tickInside = this.db.prepare("UPDATE todos SET done_at = ? WHERE id = ?");
+        branch.filter((item) => item.doneAt === null).forEach((item) => tickInside.run(at, item.id));
+        return;
+      }
+      const wentWith = branch.filter((item) => item.doneAt !== null && item.doneAt === todo.doneAt);
+      wentWith.forEach((item) => this.db.prepare("UPDATE todos SET done_at = NULL WHERE id = ?").run(item.id));
+      this.db.prepare("UPDATE todos SET done_at = NULL WHERE id = ?").run(id);
+      this.putBack(id);
+    });
   }
 
   /**
-   * Puts the items still to do in these sections, in this order; dragging an item into the other section is
-   * the same call.
-   * @param layout Every item still to do, each in exactly one section.
+   * Saves the tree of items still to do, as dragged: each item's section, the item it's under and its order.
+   * @param layout Every item showing, each once, each after the item it's under (in the same section).
+   * @param now The time now, to tell which items are hidden waiting on a reminder (those may be left out).
    */
-  arrange(layout: TodoLayout): void {
-    const ids = TODO_SECTIONS.flatMap((section) => layout[section]);
-    const open = this.db.prepare("SELECT id, remind_at FROM todos WHERE done_at IS NULL").all() as { id: number; remind_at: string | null }[];
-    const openIds = open.map((row) => Number(row.id));
-    // Items waiting on a reminder are hidden, so the window may leave them out (or, once due, include them).
-    const shown = open.filter((row) => row.remind_at === null).map((row) => Number(row.id));
+  arrange(layout: TodoLayout, now: number): void {
+    const places = TODO_SECTIONS.flatMap((section) => layout[section].map((place) => ({ ...place, section })));
+    const ids = places.map((place) => place.id);
+    const all = this.listTodos();
+    const openIds = all.filter((todo) => todo.doneAt === null).map((todo) => todo.id);
+    const shown = shownOpen(all, now).map((todo) => todo.id);
+    const parentsFirst = TODO_SECTIONS.every((section) =>
+      layout[section].every((place, index) => place.parentId === null || layout[section].slice(0, index).some((earlier) => earlier.id === place.parentId)),
+    );
     const same = new Set(ids).size === ids.length && ids.every((id) => openIds.includes(id)) && shown.every((id) => ids.includes(id));
-    if (!same) {
+    if (!same || !parentsFirst) {
       throw new Error("The list changed while you were dragging; try again.");
     }
-    const update = this.db.prepare("UPDATE todos SET section = ?, position = ? WHERE id = ?");
-    this.db.exec("BEGIN");
-    try {
+    const update = this.db.prepare("UPDATE todos SET section = ?, parent_id = ?, position = ? WHERE id = ?");
+    this.inTransaction(() => {
       for (const section of TODO_SECTIONS) {
-        layout[section].forEach((id, index) => update.run(section, index, id));
+        layout[section].forEach((place, index) => update.run(section, place.parentId, index, place.id));
       }
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+      this.followParents();
+    });
   }
 
   /**
-   * Deletes an item.
+   * Deletes an item. Anything under it moves up to where it sat, so deleting a project never deletes its work.
    * @param id The item.
    */
   deleteTodo(id: number): void {
-    this.assertChanged(this.db.prepare("DELETE FROM todos WHERE id = ?").run(id).changes);
+    const todo = this.getTodo(id);
+    if (!todo) {
+      throw new Error("That item is no longer on your list.");
+    }
+    this.inTransaction(() => {
+      this.db.prepare("UPDATE todos SET parent_id = ? WHERE parent_id = ?").run(todo.parentId, id);
+      this.db.prepare("DELETE FROM todos WHERE id = ?").run(id);
+    });
   }
 
   /** Deletes every done item. */
@@ -141,9 +179,12 @@ export class TodoStore {
   setReminder(id: number, at: number | null): void {
     const changes =
       at === null
-        ? this.db.prepare("UPDATE todos SET remind_at = NULL, position = ? WHERE id = ? AND done_at IS NULL").run(this.topPosition() - 1, id).changes
+        ? this.db.prepare("UPDATE todos SET remind_at = NULL WHERE id = ? AND done_at IS NULL").run(id).changes
         : this.db.prepare("UPDATE todos SET remind_at = ? WHERE id = ? AND done_at IS NULL").run(new Date(at).toISOString(), id).changes;
     this.assertChanged(changes);
+    if (at === null) {
+      this.putBack(id);
+    }
   }
 
   /**
@@ -159,6 +200,55 @@ export class TodoStore {
       this.setReminder(id, null);
     }
     return due.map((id) => this.getTodo(id)).filter((todo): todo is Todo => todo !== null);
+  }
+
+  /**
+   * Puts an item that's showing again at the top of the items beside it. If the item it was under is done or gone,
+   * it moves to the top level; otherwise it takes that item's section (which may have changed while it was away).
+   * @param id The item.
+   */
+  private putBack(id: number): void {
+    const todo = this.getTodo(id) as Todo;
+    const parent = todo.parentId === null ? null : this.getTodo(todo.parentId);
+    const keep = parent !== null && parent.doneAt === null;
+    this.db
+      .prepare("UPDATE todos SET position = ?, parent_id = ?, section = ? WHERE id = ?")
+      .run(this.topPosition() - 1, keep ? parent.id : null, keep ? parent.section : todo.section, id);
+    this.followParents();
+  }
+
+  /**
+   * Gives every item still to do the section of the item it's under, so a branch moves as one, including items
+   * hidden waiting on a reminder that a drag couldn't name.
+   */
+  private followParents(): void {
+    for (let pass = 0; pass < 100; pass++) {
+      const moved = this.db
+        .prepare(
+          `UPDATE todos SET section = (SELECT parent.section FROM todos parent WHERE parent.id = todos.parent_id)
+            WHERE parent_id IS NOT NULL AND done_at IS NULL
+              AND section <> (SELECT parent.section FROM todos parent WHERE parent.id = todos.parent_id)`,
+        )
+        .run().changes;
+      if (Number(moved) === 0) {
+        return;
+      }
+    }
+  }
+
+  /**
+   * Runs changes so they all happen or none do.
+   * @param change The changes.
+   */
+  private inTransaction(change: () => void): void {
+    this.db.exec("BEGIN");
+    try {
+      change();
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   /**
@@ -191,6 +281,7 @@ function toTodo(row: Record<string, unknown>): Todo {
     id: Number(row.id),
     markdown: String(row.markdown),
     section: row.section === "personal" ? "personal" : "work",
+    parentId: row.parent_id === null || row.parent_id === undefined ? null : Number(row.parent_id),
     createdAt: Date.parse(String(row.created_at)),
     doneAt: row.done_at === null ? null : Date.parse(String(row.done_at)),
     source:

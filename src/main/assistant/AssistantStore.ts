@@ -8,9 +8,19 @@ import {
   type AssistantTask,
   ASSISTANT_MODELS,
   DEFAULT_ASSISTANT_MODEL,
+  type ChatNeedingYou,
   type NudgeState,
   type TaskSchedule,
 } from "../../shared/assistant";
+
+/** When a conversation's newest reply you can see arrived, as an SQL expression over `c`. */
+const LAST_REPLY_AT = "SELECT MAX(m.at) FROM assistant_messages m WHERE m.conversation_id = c.id AND m.role = 'assistant' AND m.hidden = 0";
+
+/** A conversation row with when its newest reply arrived, for the unread dot. */
+const CONVERSATION_SELECT = `SELECT c.*, (${LAST_REPLY_AT}) AS last_reply_at FROM assistant_conversations c`;
+
+/** How far back a side chat can still need Ryan in a check-in. */
+const CHATS_NEEDING_YOU_DAYS = 7;
 
 /** How to take back a change RyanBot made to your TODOs or scheduled tasks. */
 export type UndoAction =
@@ -83,18 +93,91 @@ export class AssistantStore {
   }
 
   /**
-   * The conversations: every pinned one first, then the rest, each group most recently used first.
-   * @param limit How many unpinned ones (pinned ones are always all there).
+   * The conversations: the main chat first, then every pinned one, then the rest, each group most recently used
+   * first.
+   * @param limit How many unpinned ones (the main chat and pinned ones are always all there).
    * @returns Them.
    */
   listConversations(limit: number): AssistantConversation[] {
+    const main = this.db.prepare(`${CONVERSATION_SELECT} WHERE c.main = 1`).all() as Record<string, unknown>[];
     const pinned = this.db
-      .prepare("SELECT * FROM assistant_conversations WHERE pinned = 1 ORDER BY updated_at DESC, id DESC")
+      .prepare(`${CONVERSATION_SELECT} WHERE c.main = 0 AND c.pinned = 1 ORDER BY c.updated_at DESC, c.id DESC`)
       .all() as Record<string, unknown>[];
     const rest = this.db
-      .prepare("SELECT * FROM assistant_conversations WHERE pinned = 0 ORDER BY updated_at DESC, id DESC LIMIT ?")
+      .prepare(`${CONVERSATION_SELECT} WHERE c.main = 0 AND c.pinned = 0 ORDER BY c.updated_at DESC, c.id DESC LIMIT ?`)
       .all(limit) as Record<string, unknown>[];
-    return [...pinned, ...rest].map(toConversation);
+    return [...main, ...pinned, ...rest].map(toConversation);
+  }
+
+  /**
+   * The main chat, started the first time it's asked for. Named by hand ("Main") so Haiku never renames it.
+   * @param now When, for a new one.
+   * @returns Its id.
+   */
+  mainConversation(now: number): number {
+    const row = this.db.prepare("SELECT id FROM assistant_conversations WHERE main = 1").get() as { id: number } | undefined;
+    if (row) {
+      return Number(row.id);
+    }
+    const at = iso(now);
+    const result = this.db
+      .prepare(
+        "INSERT INTO assistant_conversations (title, created_at, updated_at, task_id, yolo, main, seen_at, title_source) VALUES ('Main', ?, ?, NULL, 0, 1, ?, 'you')",
+      )
+      .run(at, at, at);
+    return Number(result.lastInsertRowid);
+  }
+
+  /**
+   * Notes that Ryan has looked at a chat, so its replies so far count as read.
+   * @param id The conversation.
+   * @param now When.
+   */
+  markSeen(id: number, now: number): void {
+    this.db.prepare("UPDATE assistant_conversations SET seen_at = ? WHERE id = ?").run(iso(now), id);
+  }
+
+  /**
+   * The side chats (not the main one) that need Ryan: a card waiting for his OK, or a reply he hasn't looked at.
+   * Chats untouched for a week are left out, so an old unread one doesn't come up in every check-in.
+   * @param now The current time.
+   * @returns Them, most recently used first.
+   */
+  chatsNeedingYou(now: number): ChatNeedingYou[] {
+    const rows = this.db
+      .prepare(
+        `SELECT c.id, c.title, c.seen_at, c.task_id, (${LAST_REPLY_AT}) AS last_reply_at,
+           (SELECT COUNT(*) FROM assistant_approvals a WHERE a.conversation_id = c.id AND a.state = 'waiting') AS waiting
+         FROM assistant_conversations c
+         WHERE c.main = 0 AND c.updated_at >= ?
+         ORDER BY c.updated_at DESC, c.id DESC`,
+      )
+      .all(iso(now - CHATS_NEEDING_YOU_DAYS * 24 * 3_600_000)) as Record<string, unknown>[];
+    // A scheduled task's answer is already posted in the main chat as a note, so its chat counts only for its cards.
+    return rows
+      .map((row) => ({ id: Number(row.id), title: String(row.title), waiting: Number(row.waiting), unread: row.task_id === null && isUnread(row) }))
+      .filter((chat) => chat.waiting > 0 || chat.unread);
+  }
+
+  /**
+   * Deletes a conversation's messages from one onwards, with the cards they raised: a check-in that found nothing
+   * new leaves nothing behind.
+   * @param conversationId The conversation.
+   * @param fromId The first message to delete.
+   */
+  deleteMessagesFrom(conversationId: number, fromId: number): void {
+    this.db.prepare("DELETE FROM assistant_approvals WHERE conversation_id = ? AND message_id >= ?").run(conversationId, fromId);
+    this.db.prepare("DELETE FROM assistant_messages WHERE conversation_id = ? AND id >= ?").run(conversationId, fromId);
+  }
+
+  /**
+   * Deletes one message and its approval cards (a message held during a check-in, sent again once it's over). Its
+   * attachment files stay, since the message sent again uses them.
+   * @param id The message.
+   */
+  deleteMessage(id: number): void {
+    this.db.prepare("DELETE FROM assistant_approvals WHERE message_id = ?").run(id);
+    this.db.prepare("DELETE FROM assistant_messages WHERE id = ?").run(id);
   }
 
   /**
@@ -112,7 +195,7 @@ export class AssistantStore {
    * @returns It, or null.
    */
   getConversation(id: number): AssistantConversation | null {
-    const row = this.db.prepare("SELECT * FROM assistant_conversations WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+    const row = this.db.prepare(`${CONVERSATION_SELECT} WHERE c.id = ?`).get(id) as Record<string, unknown> | undefined;
     return row ? toConversation(row) : null;
   }
 
@@ -575,7 +658,21 @@ function toConversation(row: Record<string, unknown>): AssistantConversation {
     yolo: Number(row.yolo) === 1,
     pinned: Number(row.pinned) === 1,
     model: modelOrDefault(row.model),
+    main: Number(row.main) === 1,
+    unread: isUnread(row),
   };
+}
+
+/**
+ * Whether a conversation has a reply newer than when Ryan last looked at it.
+ * @param row A row with last_reply_at and seen_at.
+ * @returns Whether it's unread.
+ */
+function isUnread(row: Record<string, unknown>): boolean {
+  if (typeof row.last_reply_at !== "string") {
+    return false;
+  }
+  return typeof row.seen_at !== "string" || Date.parse(row.last_reply_at) > Date.parse(row.seen_at);
 }
 
 /**

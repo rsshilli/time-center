@@ -9,6 +9,7 @@ import {
   type QbdcodeHandoff,
   type TodoDialog,
   type NewTodo,
+  type PlacedTodo,
   TODO_SECTIONS,
   type Todo,
   type TodoActionInfo,
@@ -21,6 +22,7 @@ import type { ChatTicket } from "../../shared/chatMessage";
 import { isReminderTime } from "../../shared/reminders";
 import { assertMoment, assertRowId } from "../ipcHandlers";
 import type { TicketHandoffApi } from "./ticketHandoff";
+import { firstLine } from "./todoPlacer";
 import type { TodoStore } from "./TodoStore";
 
 /**
@@ -69,6 +71,8 @@ export interface TodoIpcDependencies {
   tickets: TicketHandoffApi;
   /** Brings back items whose reminder is due, telling you about each. */
   bringBackDue(): void;
+  /** Asks Claude which open item a new one belongs under; null for the top. */
+  place(todo: NewTodo): Promise<number | null>;
   now(): number;
 }
 
@@ -89,6 +93,7 @@ export function registerTodoIpc(deps: TodoIpcDependencies): void {
     deps.store.addTodo(assertNewTodo(todo), deps.now());
     return list();
   });
+  ipcMain.handle(IPC.addPlacedTodo, (_event, todo: unknown) => addPlaced(deps, assertNewTodo(todo)));
   ipcMain.handle(IPC.updateTodo, (_event, id: unknown, markdown: unknown) => {
     deps.store.updateTodo(assertRowId(id), assertMarkdown(markdown));
     return list();
@@ -101,7 +106,7 @@ export function registerTodoIpc(deps: TodoIpcDependencies): void {
     return list();
   });
   ipcMain.handle(IPC.arrangeTodos, (_event, layout: unknown) => {
-    deps.store.arrange(assertLayout(layout));
+    deps.store.arrange(assertLayout(layout), deps.now());
     return list();
   });
   ipcMain.handle(IPC.deleteTodo, (_event, id: unknown) => {
@@ -190,6 +195,26 @@ function openTodo(store: Pick<TodoStore, "getTodo">, id: number): Todo {
 }
 
 /**
+ * Adds an item from a call where Claude says it belongs. If the place it picked was ticked or deleted while Claude
+ * was thinking, the item still goes in, at the top.
+ * @param deps The store and the placer.
+ * @param todo The checked new item; any parent in it is replaced by Claude's pick.
+ * @returns The list, and the first line of the item it went under.
+ */
+export async function addPlaced(deps: Pick<TodoIpcDependencies, "store" | "place" | "now">, todo: NewTodo): Promise<PlacedTodo> {
+  const parentId = await deps.place({ ...todo, parentId: null });
+  let under: string | null = null;
+  try {
+    deps.store.addTodo({ ...todo, parentId }, deps.now());
+    const parent = parentId === null ? null : deps.store.getTodo(parentId);
+    under = parent ? firstLine(parent.markdown) : null;
+  } catch {
+    deps.store.addTodo({ ...todo, parentId: null }, deps.now());
+  }
+  return { todos: deps.store.listTodos(), under };
+}
+
+/**
  * What each action is called and whether it's ready.
  * @param actions The actions.
  * @returns Their menu entries.
@@ -232,6 +257,7 @@ export function assertNewTodo(value: unknown): NewTodo {
     markdown: assertMarkdown(todo.markdown),
     section: assertSection(todo.section),
     source: todo.source === null || todo.source === undefined ? null : assertSource(todo.source),
+    parentId: todo.parentId === null || todo.parentId === undefined ? null : assertRowId(todo.parentId),
   };
 }
 
@@ -247,11 +273,14 @@ export function assertLayout(value: unknown): TodoLayout {
   }
   const checked = {} as TodoLayout;
   for (const section of TODO_SECTIONS) {
-    const ids = layout[section];
-    if (!Array.isArray(ids) || ids.length > 10_000) {
+    const places = layout[section];
+    if (!Array.isArray(places) || places.length > 10_000) {
       throw new Error("Not a list of items.");
     }
-    checked[section] = ids.map(assertRowId);
+    checked[section] = places.map((place: unknown) => {
+      const { id, parentId } = (typeof place === "object" && place !== null ? place : {}) as { id?: unknown; parentId?: unknown };
+      return { id: assertRowId(id), parentId: parentId === null ? null : assertRowId(parentId) };
+    });
   }
   return checked;
 }

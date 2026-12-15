@@ -65,6 +65,15 @@ describe("renderMarkdown", () => {
     expect(box.textContent).toContain("Local");
   });
 
+  it("should keep links to a chat or tab of the app as in-window links, and nothing that only looks like one", () => {
+    const box = rendered("[Deck review](#/ryanbot/12) · [Open TODOs](#/todos) · [Odd](#/ryanbot/12/x) · [Hash](#top) · [Js](#/x\"onclick=\"a)");
+    const links = [...box.querySelectorAll("a")];
+    expect(links.map((link) => link.getAttribute("href"))).toEqual(["#/ryanbot/12", "#/todos"]);
+    expect(links.every((link) => link.getAttribute("target") === null)).toBe(true);
+    expect(box.textContent).toContain("Odd");
+    expect(box.querySelector("[onclick]")).toBeNull();
+  });
+
   it("should show raw HTML as text and never let a script, handler or hostile address through", () => {
     const box = rendered(
       '<b>hi</b>\n\n<img src=x onerror="alert(1)">\n\n<script>alert(1)</script>\n\n![x" onerror="alert(1)](/Users/r/a.png)\n\n![d](data:image/svg+xml;base64,PHN2Zz4=)',

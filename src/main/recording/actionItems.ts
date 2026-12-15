@@ -24,8 +24,8 @@ const SYSTEM_PROMPT = [
   "You read the transcript of a call (it may still be going) and list its potential action items: concrete " +
     "things someone said they would do, agreed to do, or was asked to do (send something, follow up, fix, " +
     "decide, book). Not topics that were only discussed, and not things already done during the call.",
-  'In the transcript, "You" is the user\'s own microphone and "Them" is everyone else (speech recognition ' +
-    "can't tell the other people apart, and may mishear words).",
+  'In the transcript, "You" is the user. Other people appear by name ("Dana?" when the name is a guess), as ' +
+    '"Speaker N", or as "Them" when their voice wasn\'t told apart. Speech recognition may mishear words.',
   'Write each item as a short instruction that starts with who will do it when that\'s clear, e.g. "You: send ' +
     'Dana the sandbox keys" or "Them: check the invoice total". Use names when the call says them.',
   "List the items found earlier again, keeping their wording unless the call changed them, plus any new ones. " +
@@ -118,10 +118,10 @@ export class ActionItemFinder {
 }
 
 /**
- * Puts Haiku's new answer together with the items it had before, so nothing it leaves out goes missing. An
+ * Puts the model's new answer together with the items it had before, so nothing it leaves out goes missing. An
  * earlier item stays unless the answer has the same words, or rewords it: the answer has at least as many items
  * said at that moment as there were before.
- * @param found Haiku's items, newest first.
+ * @param found The model's items, newest first.
  * @param before The call's items before this look.
  * @returns Them all, newest first.
  */
@@ -169,7 +169,7 @@ export function latestTurns(turns: Turn[], limit: number): Turn[] {
  * @param turns The turns to read, oldest first.
  * @param earlier The items found last time.
  * @param speakers The call's speakers, to name who said each turn.
- * @param dismissed Items you dismissed from this call, which Haiku shouldn't suggest again.
+ * @param dismissed Items you dismissed from this call, which the model shouldn't suggest again.
  * @returns The Messages API body.
  */
 export function buildRequest(
@@ -212,9 +212,9 @@ export function buildRequest(
         },
       },
     ],
-    // Sonnet 5.5 on Bedrock refuses a forced tool ("type tool and any are not supported for this model", probe
-    // 2026-11-20), so it's left to choose, and told to answer only through the tool.
-    tool_choice: { type: "auto" },
+    // Forced: ClaudeCode turns a forced tool into the answer's schema, so the reply is always the list. Left to
+    // choose ("auto"), Sonnet answered in prose and every scan failed (live test on the 12/11 call, 2026-12-14).
+    tool_choice: { type: "tool", name: ANSWER_TOOL },
     messages: [
       {
         role: "user",
@@ -230,8 +230,8 @@ export function buildRequest(
 }
 
 /**
- * Reads Haiku's items, trusting nothing: an item needs real text and a turn that exists.
- * @param reply Haiku's reply.
+ * Reads the model's items, trusting nothing: an item needs real text and a turn that exists.
+ * @param reply The model's reply.
  * @param turns The turns it was sent, to turn each turn number into a time.
  * @returns The items, newest first, at most MAX_ITEMS.
  */
@@ -240,7 +240,7 @@ export function readItems(reply: unknown, turns: Turn[]): ActionItem[] {
   const call = Array.isArray(content) ? content.find((block) => block.type === "tool_use" && block.name === ANSWER_TOOL) : undefined;
   const list = (call?.input as { items?: unknown } | undefined)?.items;
   if (!Array.isArray(list)) {
-    throw new Error("Haiku didn't send back a list of action items.");
+    throw new Error("Claude didn't send back a list of action items.");
   }
   const items: ActionItem[] = [];
   for (const entry of list as { turn?: unknown; text?: unknown }[]) {

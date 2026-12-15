@@ -6,6 +6,7 @@ import { DictationButton } from "./DictationButton";
 import { formatClock, formatDay } from "./format";
 import { DismissButton } from "./DismissButton";
 import { escapeMarkdown } from "./todoOrder";
+import { useAddToTodos } from "./useAddToTodos";
 import { suggestionKey, useDismissals } from "./useDismissals";
 
 /** How often the call picker re-reads the day's calls. */
@@ -350,34 +351,21 @@ function sourceText(source: CallQuestion["sources"][number]): string {
  * @param props.item The saved question.
  */
 function FoundTodos({ item }: { item: CallQuestion }) {
-  const [added, setAdded] = useState<Set<string>>(new Set());
-  const [problem, setProblem] = useState<string | null>(null);
+  const { add, button, problem } = useAddToTodos();
   const dismissals = useDismissals(item.todos, (todo) => todo);
 
   /**
-   * Adds a found TODO to the list, in Work.
+   * Adds a found TODO to the list, in Work, under the open item Claude says it belongs to.
    * @param todo The TODO.
    * @param key Its key in the list.
    */
-  const addToTodos = async (todo: CallQuestionTodo, key: string) => {
-    // Marked straight away, so a double-click adds it once.
-    setAdded((current) => new Set(current).add(key));
+  const addToTodos = (todo: CallQuestionTodo, key: string) => {
     const source = item.sources.find((each) => each.recordingId === todo.recordingId);
-    try {
-      await window.timeCenter.addTodo({
-        markdown: escapeMarkdown(todo.text),
-        section: "work",
-        source: { recordingId: todo.recordingId, title: source?.title ?? "Call", saidAt: todo.saidAt },
-      });
-      setProblem(null);
-    } catch (error) {
-      setAdded((current) => {
-        const next = new Set(current);
-        next.delete(key);
-        return next;
-      });
-      setProblem(readableError(error));
-    }
+    return add(key, {
+      markdown: escapeMarkdown(todo.text),
+      section: "work",
+      source: { recordingId: todo.recordingId, title: source?.title ?? "Call", saidAt: todo.saidAt },
+    });
   };
 
   if (dismissals.shown.length === 0 && dismissals.note === null && problem === null) {
@@ -389,6 +377,7 @@ function FoundTodos({ item }: { item: CallQuestion }) {
         {dismissals.shown.map((todo, index) => {
           // The place is part of the key: Sonnet can list the same TODO twice.
           const key = `${index}:${suggestionKey(todo)}`;
+          const state = button(key);
           return (
             <li key={key}>
               <span className="action-text">{todo.text}</span>
@@ -396,8 +385,8 @@ function FoundTodos({ item }: { item: CallQuestion }) {
                 {item.sources.length > 1 && `${item.sources.find((each) => each.recordingId === todo.recordingId)?.title ?? "Call"}, `}
                 {formatClock(todo.saidAt)}
               </span>
-              <button type="button" className="secondary action-add" disabled={added.has(key)} onClick={() => void addToTodos(todo, key)}>
-                {added.has(key) ? "Added ✓" : "Add to TODOs"}
+              <button type="button" className="secondary action-add" title={state.title} disabled={state.disabled} onClick={() => void addToTodos(todo, key)}>
+                {state.label}
               </button>
               <DismissButton onClick={() => dismissals.dismiss(todo)} />
             </li>

@@ -1,7 +1,7 @@
 import { MAX_TODO_CHARS } from "../../src/shared/ipc";
 import { Store } from "../../src/main/store/Store";
 import { TodoStore } from "../../src/main/todos/TodoStore";
-import { type TodoAction, assertLayout, assertNewTodo, assertReminder, describeActions, recordSent, runTodoAction } from "../../src/main/todos/todoIpc";
+import { type TodoAction, addPlaced, assertLayout, assertNewTodo, assertReminder, describeActions, recordSent, runTodoAction } from "../../src/main/todos/todoIpc";
 
 const NOW = new Date(2026, 10, 10, 9).getTime();
 
@@ -75,18 +75,43 @@ describe("todoIpc", () => {
   });
 
   it("should accept a new item with or without a call, and refuse one too long, with a bad call or no section", () => {
-    expect(assertNewTodo({ markdown: "a", section: "personal" })).toEqual({ markdown: "a", section: "personal", source: null });
+    expect(assertNewTodo({ markdown: "a", section: "personal" })).toEqual({ markdown: "a", section: "personal", source: null, parentId: null });
     expect(assertNewTodo({ markdown: "a", section: "work", source: { recordingId: 3, title: "Sync", saidAt: NOW } })).toEqual({
       markdown: "a",
       section: "work",
       source: { recordingId: 3, title: "Sync", saidAt: NOW },
+      parentId: null,
     });
+    expect(assertNewTodo({ markdown: "a", section: "work", parentId: 7 }).parentId).toBe(7);
+    expect(() => assertNewTodo({ markdown: "a", section: "work", parentId: "7" })).toThrow(/Not an id/);
     expect(() => assertNewTodo({ markdown: "x".repeat(MAX_TODO_CHARS + 1), section: "work" })).toThrow(/up to/);
     expect(() => assertNewTodo({ markdown: 3, section: "work" })).toThrow(/up to/);
     expect(() => assertNewTodo({ markdown: "a", section: "work", source: { recordingId: 3, saidAt: NOW } })).toThrow(/Not a call/);
     expect(() => assertNewTodo({ markdown: "a", section: "work", source: { recordingId: -1, title: "x", saidAt: NOW } })).toThrow();
     expect(() => assertNewTodo({ markdown: "a" })).toThrow(/Work or Personal/);
     expect(() => assertNewTodo({ markdown: "a", section: "hobby" })).toThrow(/Work or Personal/);
+  });
+
+  it("should add a placed item under the TODO Claude picked and name it", async () => {
+    const deck = todos.addTodo({ markdown: "**AI** deck", section: "personal", source: null }, NOW);
+
+    const placed = await addPlaced({ store: todos, place: async () => deck, now: () => NOW }, { markdown: "Add examples", section: "work", source: null });
+
+    expect(placed.under).toBe("AI deck");
+    expect(placed.todos.find((todo) => todo.markdown === "Add examples")).toMatchObject({ parentId: deck, section: "personal" });
+  });
+
+  it("should add a placed item at the top when the TODO Claude picked was ticked meanwhile", async () => {
+    const deck = todos.addTodo({ markdown: "Deck", section: "work", source: null }, NOW);
+    const place = async () => {
+      todos.setDone(deck, true, NOW);
+      return deck;
+    };
+
+    const placed = await addPlaced({ store: todos, place, now: () => NOW }, { markdown: "Add examples", section: "work", source: null });
+
+    expect(placed.under).toBeNull();
+    expect(placed.todos.find((todo) => todo.markdown === "Add examples")).toMatchObject({ parentId: null, section: "work", doneAt: null });
   });
 });
 
@@ -104,10 +129,12 @@ describe("assertReminder", () => {
 });
 
 describe("assertLayout", () => {
-  it("should accept both sections' ids and refuse a missing section or a bad id", () => {
-    expect(assertLayout({ work: [1, 2], personal: [3] })).toEqual({ work: [1, 2], personal: [3] });
-    expect(() => assertLayout({ work: [1] })).toThrow(/Not a list/);
+  it("should accept both sections' places and refuse a missing section, a bad id or a bad parent", () => {
+    const layout = { work: [{ id: 1, parentId: null }, { id: 2, parentId: 1 }], personal: [{ id: 3, parentId: null }] };
+    expect(assertLayout(layout)).toEqual(layout);
+    expect(() => assertLayout({ work: [{ id: 1, parentId: null }] })).toThrow(/Not a list/);
     expect(() => assertLayout([1, 2])).toThrow(/Not a list/);
-    expect(() => assertLayout({ work: [1], personal: ["x"] })).toThrow();
+    expect(() => assertLayout({ work: [1], personal: [] })).toThrow(/Not an id/);
+    expect(() => assertLayout({ work: [{ id: 1, parentId: "x" }], personal: [] })).toThrow(/Not an id/);
   });
 });

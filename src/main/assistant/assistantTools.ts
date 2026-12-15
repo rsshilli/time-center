@@ -18,6 +18,7 @@ import {
   type TodoSection,
 } from "../../shared/ipc";
 import { describeReminder, isReminderTime, reminderText } from "../../shared/reminders";
+import { buildForest, descendantIds, shownOpen, treeRows } from "../../shared/todoTree";
 import type { CalendarEvent } from "../calendar/meetingLinks";
 import type { WorkPeriod } from "../recording/workLog";
 import type { AssistantStore, StoredStep } from "./AssistantStore";
@@ -40,7 +41,7 @@ export interface ToolDeps {
   todos: {
     listTodos(): Todo[];
     getTodo(id: number): Todo | null;
-    addTodo(todo: { markdown: string; section: TodoSection; source: null }, now: number): number;
+    addTodo(todo: { markdown: string; section: TodoSection; source: null; parentId?: number | null }, now: number): number;
     updateTodo(id: number, markdown: string): void;
     setDone(id: number, done: boolean, now: number): void;
     setReminder(id: number, at: number | null): void;
@@ -92,15 +93,20 @@ export const TOOLS: ToolDefinition[] = [
   {
     name: "list_todos",
     description:
-      "Lists Ryan's TODOs with their ids: Work and Personal, in his order. Items with a reminder are hidden from his list until it's due; they're marked. Done items from the last two weeks are included when asked.",
+      "Lists Ryan's TODOs with their ids: Work and Personal, in his order. The list is a tree: an item indented under another sits inside it (a project, say). Items with a reminder are hidden from his list until it's due; they're marked. Done items from the last two weeks are included when asked.",
     input_schema: { type: "object", properties: { include_done: { type: "boolean" } } },
   },
   {
     name: "add_todo",
-    description: "Adds a TODO at the top of Work or Personal. Write it as a short instruction; Markdown is allowed. Happens at once (Ryan can undo).",
+    description:
+      "Adds a TODO at the top of Work or Personal, or as the first item inside another open TODO (give its id as under; it then takes that item's section). Put it under a project when it clearly belongs there. Write it as a short instruction; Markdown is allowed. Happens at once (Ryan can undo).",
     input_schema: {
       type: "object",
-      properties: { text: { type: "string" }, section: { type: "string", enum: ["work", "personal"] } },
+      properties: {
+        text: { type: "string" },
+        section: { type: "string", enum: ["work", "personal"] },
+        under: { type: "integer", description: "The id of the open TODO to put it inside; leave out for the top level." },
+      },
       required: ["text", "section"],
     },
   },
@@ -111,13 +117,14 @@ export const TOOLS: ToolDefinition[] = [
   },
   {
     name: "complete_todo",
-    description: "Ticks a TODO done, or un-ticks it with done=false. Happens at once (Ryan can undo).",
+    description:
+      "Ticks a TODO done, or un-ticks it with done=false. Ticking also ticks everything still open inside it; un-ticking brings back what went with it. Happens at once (Ryan can undo).",
     input_schema: { type: "object", properties: { id: { type: "integer" }, done: { type: "boolean" } }, required: ["id", "done"] },
   },
   {
     name: "remind_todo",
     description:
-      "Hides a TODO until a time, when a Mac notification brings it back to the top of its list. at is local time YYYY-MM-DDTHH:MM, in the future and within 5 years; null brings it back now.",
+      "Hides a TODO, and everything inside it, until a time, when a Mac notification brings it back to the top of its list. at is local time YYYY-MM-DDTHH:MM, in the future and within 5 years; null brings it back now.",
     input_schema: {
       type: "object",
       properties: { id: { type: "integer" }, at: { type: ["string", "null"] } },
@@ -304,36 +311,58 @@ async function dispatch(deps: ToolDeps, name: string, args: Record<string, unkno
 function listTodos(deps: ToolDeps, includeDone: boolean): string {
   const now = deps.now();
   const todos = deps.todos.listTodos();
+  const shown = new Set(shownOpen(todos, now).map((todo) => todo.id));
   const lines: string[] = [];
   for (const section of ["work", "personal"] as const) {
     const open = todos.filter((todo) => todo.doneAt === null && todo.section === section);
     lines.push(`${section === "work" ? "Work" : "Personal"} (${open.length}):`);
-    for (const todo of open) {
-      const waiting = todo.remindAt !== null && todo.remindAt > now ? ` [hidden until ${describeReminder(todo.remindAt)}]` : "";
-      lines.push(`- #${todo.id}${waiting} ${oneLine(todo.markdown)}`);
+    for (const { item: todo, depth } of treeRows(buildForest(open), () => false)) {
+      lines.push(`${"  ".repeat(depth)}- #${todo.id}${hiddenMark(todo, shown, now)} ${oneLine(todo.markdown)}`);
     }
   }
   if (includeDone) {
     const done = todos.filter((todo) => todo.doneAt !== null && todo.doneAt > now - DONE_LISTED_DAYS * DAY_MS);
     lines.push(`Done in the last ${DONE_LISTED_DAYS} days (${done.length}):`);
-    for (const todo of done) {
-      lines.push(`- #${todo.id} [done ${describeReminder(todo.doneAt ?? now)}] ${oneLine(todo.markdown)}`);
+    for (const { item: todo, depth } of treeRows(buildForest(done), () => false)) {
+      lines.push(`${"  ".repeat(depth)}- #${todo.id} [done ${describeReminder(todo.doneAt ?? now)}] ${oneLine(todo.markdown)}`);
     }
   }
   return lines.join("\n");
 }
 
 /**
+ * Says why an open TODO isn't on Ryan's list right now: its own reminder, or one on an item it's inside.
+ * @param todo The item.
+ * @param shown The ids of the items his list shows now.
+ * @param now The time now.
+ * @returns " [hidden until …]", " [hidden with the item it's inside]", or "" when it's showing.
+ */
+function hiddenMark(todo: Todo, shown: ReadonlySet<number>, now: number): string {
+  if (todo.remindAt !== null && todo.remindAt > now) {
+    return ` [hidden until ${describeReminder(todo.remindAt)}]`;
+  }
+  return shown.has(todo.id) ? "" : " [hidden with the item it's inside]";
+}
+
+/**
  * Adds a TODO.
  * @param deps The TODO list.
- * @param args text and section.
+ * @param args text and section, and under: the open TODO to put it inside.
  * @returns What happened, with an undo that deletes it.
  */
 function addTodo(deps: ToolDeps, args: Record<string, unknown>): ToolOutcome {
   const text = readTodoText(args.text);
-  const section: TodoSection = args.section === "personal" ? "personal" : "work";
-  const id = deps.todos.addTodo({ markdown: text, section, source: null }, deps.now());
-  return changed(`Added TODO #${id} to ${section === "work" ? "Work" : "Personal"}.`, {
+  const parent = args.under === undefined || args.under === null ? null : readTodo(deps, args.under);
+  if (parent && parent.doneAt !== null) {
+    throw new Error(`TODO #${parent.id} is done; put it somewhere open.`);
+  }
+  if (parent && !shownOpen(deps.todos.listTodos(), deps.now()).some((todo) => todo.id === parent.id)) {
+    throw new Error(`TODO #${parent.id} is hidden until a reminder brings it back; put it somewhere on the list.`);
+  }
+  const section: TodoSection = parent ? parent.section : args.section === "personal" ? "personal" : "work";
+  const id = deps.todos.addTodo({ markdown: text, section, source: null, parentId: parent?.id ?? null }, deps.now());
+  const where = parent ? `inside #${parent.id} ${oneLine(parent.markdown)}` : `to ${section === "work" ? "Work" : "Personal"}`;
+  return changed(`Added TODO #${id} ${where}.`, {
     label: `Added a ${section === "work" ? "Work" : "Personal"} TODO: ${reminderText(text)}`,
     undo: { kind: "delete-todo", id },
     undone: false,
@@ -369,9 +398,15 @@ function completeTodo(deps: ToolDeps, args: Record<string, unknown>): ToolOutcom
   if ((todo.doneAt !== null) === done) {
     return answered(`TODO #${todo.id} was already ${done ? "done" : "not done"}.`);
   }
+  const openBefore = new Set(deps.todos.listTodos().filter((each) => each.doneAt === null).map((each) => each.id));
   deps.todos.setDone(todo.id, done, deps.now());
-  return changed(`Marked TODO #${todo.id} ${done ? "done" : "not done"}.`, {
-    label: `${done ? "Ticked off" : "Un-ticked"}: ${reminderText(todo.markdown)}`,
+  // Ticking a project ticks what's inside; un-ticking brings back what went with it. Say how many moved.
+  const after = deps.todos.listTodos();
+  const branch = new Set(descendantIds(after, todo.id));
+  const moved = after.filter((each) => branch.has(each.id) && (each.doneAt === null) !== openBefore.has(each.id)).length;
+  const along = moved === 0 ? "" : ` with ${moved === 1 ? "1 item" : `${moved} items`} inside it`;
+  return changed(`Marked TODO #${todo.id} ${done ? "done" : "not done"}${along}.`, {
+    label: `${done ? "Ticked off" : "Un-ticked"}: ${reminderText(todo.markdown)}${along}`,
     undo: { kind: "set-done", id: todo.id, done: !done },
     undone: false,
   });
