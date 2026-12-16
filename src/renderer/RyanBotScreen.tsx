@@ -10,6 +10,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import {
   type AssistantApproval,
@@ -30,6 +31,7 @@ import { parseInline, shortWhen, splitReply, upcomingWhen, type Inline } from ".
 import { APP_LINK, renderMarkdown } from "./markdown";
 import { type CardField, type CardValue, cardFields } from "./cardDetails";
 import { htmlToMarkdown } from "./pasteMarkdown";
+import { useChatScroll } from "./chatScroll";
 import { ATTACH_ACCEPT, MAX_ATTACHMENTS, type NewAttachment } from "../shared/attachments";
 import { composeChatMessage } from "../shared/chatMessage";
 import { DraftChips, type DraftFile, SentAttachments, forget, readDraftFiles } from "./attachmentUi";
@@ -75,6 +77,8 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
   const [draggedChat, setDraggedChat] = useState<AssistantConversation | null>(null);
   /** Hands dropped files to the message box. */
   const dropInto = useRef<((files: File[]) => void) | null>(null);
+  /** Set when you send a message, so the chat goes down to it; replies coming in never move it. */
+  const justSent = useRef(false);
   const current = useRef(conversationId);
   current.current = conversationId;
   /** The chat list's width as you dragged it, or null for the automatic width that grows with the window. */
@@ -190,7 +194,11 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
    */
   const send = async (text: string, files: NewAttachment[] = []) => {
     setError(null);
-    const id = await window.timeCenter.sendAssistantMessage(conversationId, text, files);
+    justSent.current = true;
+    const id = await window.timeCenter.sendAssistantMessage(conversationId, text, files).catch((caught: unknown) => {
+      justSent.current = false;
+      throw caught;
+    });
     if (id !== conversationId) {
       onOpen(id);
     } else {
@@ -348,7 +356,14 @@ export function RyanBotScreen({ conversationId, onOpen }: { conversationId: numb
         ) : thread === null ? (
           <div className="ryanbot-thread" />
         ) : (
-          <Conversation thread={thread} onError={setError} onPick={(text) => attempt(() => send(text))} onBranch={(messageId) => attempt(() => branch(messageId))} />
+          <Conversation
+            key={`thread-${thread.conversation.id}`}
+            thread={thread}
+            justSent={justSent}
+            onError={setError}
+            onPick={(text) => attempt(() => send(text))}
+            onBranch={(messageId) => attempt(() => branch(messageId))}
+          />
         )}
         {error && (
           <p className="error" role="alert">
@@ -502,34 +517,35 @@ function Welcome({ onPick }: { onPick: (text: string) => void }) {
 }
 
 /**
- * The open conversation, kept scrolled to the newest message. Under the last reply, once it's finished, the next steps
- * it offers are buttons.
+ * The open conversation. It opens at the newest message and then stays where you scroll it: a reply coming in shows a
+ * "New messages below" button instead of moving the page. Under the last reply, once it's finished, the next steps it
+ * offers are buttons.
  * @param props.thread The conversation.
+ * @param props.justSent Whether you've just sent a message, which the chat does scroll down to.
  * @param props.onError Shows a problem.
  * @param props.onPick Sends a next step as your message.
  * @param props.onBranch Turns a reply into a chat of its own.
  */
 function Conversation({
   thread,
+  justSent,
   onError,
   onPick,
   onBranch,
 }: {
   thread: AssistantThread;
+  justSent: RefObject<boolean>;
   onError: (message: string | null) => void;
   onPick: (text: string) => void;
   onBranch: (messageId: number) => void;
 }) {
-  const end = useRef<HTMLDivElement>(null);
+  const { box, newBelow, onScroll, toEnd } = useChatScroll(thread.turns, justSent);
   const last = thread.turns[thread.turns.length - 1];
   // A reaction being thought about shows the dots on their own, not inside the reply you reacted to.
   const waiting = thread.busy && (last?.role === "user" || thread.answeringReaction === true);
   const offered = !thread.busy && last?.role === "assistant" ? last.nextSteps : [];
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
-  }, [thread.turns.length, last?.text, last?.steps.length, last?.parts.length, last?.approvals.length, thread.busy]);
   return (
-    <div className="ryanbot-thread">
+    <div className="ryanbot-thread" ref={box} onScroll={onScroll}>
       {thread.conversation.main && thread.turns.length === 0 && !thread.busy && <MainChatIntro />}
       {thread.turns.map((turn, at) => (
         <Turn
@@ -561,7 +577,13 @@ function Conversation({
           </div>
         </div>
       )}
-      <div ref={end} />
+      <div className="ryanbot-new-below" role="status">
+        {newBelow && (
+          <button type="button" onClick={toEnd}>
+            ↓ New messages below
+          </button>
+        )}
+      </div>
     </div>
   );
 }
