@@ -320,6 +320,8 @@ export class RyanBot {
    * Runs a check-in in the main chat: RyanBot looks at Ryan's email, Google Chat, side chats and TODOs and posts what
    * he should know. The prompt itself isn't shown. A check-in that finds nothing new (it answers NOTHING_NEW) or
    * fails leaves nothing behind; one that has news may mark it important with a `<notify>` line.
+   * When Ryan hasn't looked at the chat since earlier check-ins, one with news replaces their posts with a single
+   * updated one, so he only ever has one to read.
    * It runs without YOLO whatever the main chat's switch says, since nobody is watching it. Notes and messages of
    * yours that arrive meanwhile wait, and are posted and answered once it's done, so clearing up never takes them.
    * @param kind "brief" for the morning brief, "hourly" for a check-in during the day, "now" for Check in now.
@@ -333,7 +335,10 @@ export class RyanBot {
     if (this.busy.has(id)) {
       throw new Error(`${this.deps.name()} is answering in the main chat.`);
     }
-    const prompt = checkInPrompt(kind, now, store.chatsNeedingYou(now), recentPosts(store.listMessages(id), now, this.deps.name()));
+    const unread = this.unreadCheckIns(id);
+    const replaced = new Set(unread.map((row) => row.id));
+    const read = store.listMessages(id).filter((row) => !replaced.has(row.id));
+    const prompt = checkInPrompt(kind, now, store.chatsNeedingYou(now), recentPosts(read, now, this.deps.name()), postText(unread));
     this.checkingIn.add(id);
     let answer: Awaited<Sent["done"]>;
     let firstId: number;
@@ -354,11 +359,29 @@ export class RyanBot {
     const posted = answer.error === null && !NOTHING_NEW.test(answer.text);
     if (!posted) {
       store.deleteMessagesFrom(id, firstId);
+    } else if (held.length === 0) {
+      // Looked at again: a post he opened or answered while this one was being written stays where he saw it.
+      for (const row of this.unreadCheckIns(id)) {
+        if (replaced.has(row.id)) {
+          store.deleteMessage(row.id);
+        }
+      }
     }
     this.postWaitingNotes(id);
     this.deps.onChange(id);
     this.releaseHeld(id);
     return { conversationId: id, posted, notify: posted ? notifyLine(answer.text) : null, error: answer.error };
+  }
+
+  /**
+   * The check-ins in a chat that Ryan hasn't looked at, leaving out any that raised a card.
+   * @param conversationId The conversation.
+   * @returns Their rows, oldest first.
+   */
+  private unreadCheckIns(conversationId: number): StoredMessage[] {
+    const { store } = this.deps;
+    const withCards = new Set(store.listApprovals(conversationId).map((approval) => approval.messageId));
+    return unreadCheckInRows(store.listMessages(conversationId), store.seenAt(conversationId), withCards);
   }
 
   /**
@@ -1347,6 +1370,47 @@ export function postedSince(rows: readonly StoredMessage[], latestId: number, na
 }
 
 /**
+ * Finds the check-ins Ryan hasn't looked at: their hidden prompts, tool use and posts. Notes (reminders, task answers)
+ * between them aren't part of them.
+ * @param rows The main chat's messages.
+ * @param seenAt When he last looked at it, or null when he never has.
+ * @param withCards The messages that raised approval cards; a check-in with one is left out, since its card must stay.
+ * @returns The check-ins' rows, oldest first.
+ */
+export function unreadCheckInRows(rows: readonly StoredMessage[], seenAt: number | null, withCards: ReadonlySet<number>): StoredMessage[] {
+  const checkIns: StoredMessage[][] = [];
+  let current: StoredMessage[] | null = null;
+  for (const row of rows) {
+    const typed = row.role === "user" && !row.scheduled && row.content.some((block) => block.type === "text" || block.type === "attachment");
+    if (row.role === "user" && row.scheduled && row.hidden) {
+      current = [row];
+      checkIns.push(current);
+    } else if (typed) {
+      // He wrote here, so he has seen everything above.
+      checkIns.length = 0;
+      current = null;
+    } else if (row.role === "user" && row.scheduled) {
+      current = null;
+    } else if (current && !(row.role === "assistant" && row.scheduled)) {
+      current.push(row);
+    }
+  }
+  return checkIns.filter((checkIn) => (seenAt === null || checkIn[checkIn.length - 1].at > seenAt) && !checkIn.some((row) => withCards.has(row.id))).flat();
+}
+
+/**
+ * The words of RyanBot's posts, in full.
+ * @param rows The posts' messages.
+ * @returns The text, or "" when there is none.
+ */
+function postText(rows: readonly StoredMessage[]): string {
+  return toTurns([...rows], [])
+    .filter((turn) => turn.role === "assistant" && turn.text.trim() !== "")
+    .map((turn) => turn.text.trim())
+    .join("\n\n");
+}
+
+/**
  * What RyanBot posted in the main chat in the last day, so a check-in knows what it already said.
  * @param rows The main chat's messages.
  * @param now The current time.
@@ -1371,10 +1435,11 @@ export function recentPosts(rows: readonly StoredMessage[], now: number, name: s
  * @param kind The morning brief or a check-in during the day.
  * @param now The current time.
  * @param chats The side chats that need Ryan.
- * @param posted What RyanBot already posted in the main chat in the last day.
+ * @param posted What RyanBot already posted in the main chat in the last day, apart from what's unread.
+ * @param unread The check-in posts Ryan hasn't looked at, which this one's answer replaces; "" when he's up to date.
  * @returns The prompt.
  */
-export function checkInPrompt(kind: CheckInKind, now: number, chats: readonly ChatNeedingYou[], posted: string): string {
+export function checkInPrompt(kind: CheckInKind, now: number, chats: readonly ChatNeedingYou[], posted: string, unread = ""): string {
   const clock = new Date(now).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   const chatLines = chats.map((chat) => {
     const needs = [
@@ -1395,12 +1460,15 @@ export function checkInPrompt(kind: CheckInKind, now: number, chats: readonly Ch
     "- Google Chat messages waiting on him (read_chat).",
     "- His RyanBot side chats that need him (listed below).",
     "- TODOs with reminders due or that look urgent (list_todos), and meetings coming up that need preparing for (list_meetings).",
-    {
+    // With an unread post, replacePrompt says what to write instead of "only what's new".
+    ...(unread !== "" && kind !== "brief" ? [] : [{
       brief: "Write a short plan for his day: meetings, what's due, and what's waiting on him. Always post the brief.",
       hourly: `Post only what is new since your earlier posts below, or has become urgent. If nothing is, reply with exactly ${NOTHING_NEW_WORD} and nothing else; nothing is shown to him then.`,
       now: "Post what is new since your earlier posts below, or has become urgent. If nothing is, say so in one line, with when you last posted.",
-    }[kind],
+    }[kind]]),
+    ...(unread === "" ? [] : ["", replacePrompt(kind, unread)]),
     "",
+    "Write nothing while you look things up: no \"I'll check…\" or \"Now I'm reading…\" lines between tool calls. Every word you write lands in the post he reads, so your only text is the finished post.",
     "Keep it short: a few bullets, most important first, each saying what to do. Link a side chat as [its name](#/ryanbot/ID) so he can click it.",
     "If something is important enough to interrupt him (a reply he owes today, a meeting very soon he isn't ready for, something urgent from his manager or a customer), add one line `<notify>what and why, under 100 characters</notify>`. It pops up as a Mac notification and isn't shown in the chat. Leave it out otherwise; most check-ins have none.",
     "Don't send, change or delete anything during a check-in: report, and offer next steps.",
@@ -1410,6 +1478,24 @@ export function checkInPrompt(kind: CheckInKind, now: number, chats: readonly Ch
     "",
     "What you already posted in the main chat in the last day (don't repeat it unless something changed):",
     posted === "" ? "(nothing yet)" : `<earlier_posts>\n${posted}\n</earlier_posts>`,
+  ].join("\n");
+}
+
+/**
+ * The part of a check-in's prompt for when Ryan hasn't read the last one: write one post that takes its place.
+ * @param kind The kind of check-in.
+ * @param unread The posts he hasn't read.
+ * @returns The instructions, with those posts.
+ */
+function replacePrompt(kind: CheckInKind, unread: string): string {
+  return [
+    "Ryan hasn't looked at the main chat since your last check-in, so your reply REPLACES the unread post below, which is deleted. He must only have one post to read.",
+    kind === "hourly"
+      ? `If nothing is new or has become urgent since the unread post, still reply with exactly ${NOTHING_NEW_WORD}; the unread post then stays as it is.`
+      : "Post the whole updated list even if nothing is new, since the unread post goes away.",
+    "Otherwise write one complete, up-to-date post: everything in the unread post that still matters, with its links, plus what's new. Merge items about the same thing into one, with the latest facts. Leave out only what has been dealt with or is over. Put the most important first, whether it's old or new. Write it as a fresh post: don't mention the earlier one or that you updated it. It may be longer than a few bullets if that's what it takes.",
+    "Use a <notify> line only for something that wasn't in the unread post, or has become urgent since.",
+    `<unread_post>\n${unread}\n</unread_post>`,
   ].join("\n");
 }
 

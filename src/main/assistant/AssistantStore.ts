@@ -138,6 +138,16 @@ export class AssistantStore {
   }
 
   /**
+   * When Ryan last looked at a chat.
+   * @param id The conversation.
+   * @returns The time, or null when he never has.
+   */
+  seenAt(id: number): number | null {
+    const row = this.db.prepare("SELECT seen_at FROM assistant_conversations WHERE id = ?").get(id) as { seen_at: string | null } | undefined;
+    return row?.seen_at ? Date.parse(row.seen_at) : null;
+  }
+
+  /**
    * The side chats (not the main one) that need Ryan: a card waiting for his OK, or a reply he hasn't looked at.
    * Chats untouched for a week are left out, so an old unread one doesn't come up in every check-in.
    * @param now The current time.

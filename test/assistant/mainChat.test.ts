@@ -106,6 +106,74 @@ describe("RyanBot's main chat", () => {
     expect(JSON.stringify(requests[0].content)).toContain("Morning brief");
   });
 
+  it("should replace the posts Ryan hasn't looked at with one updated post, and show the check-in all of them", async () => {
+    bot.mainChat();
+    now += 1000;
+    scripts.push(say("- Jane is waiting on the deck."));
+    const { conversationId } = await bot.checkIn("brief");
+    now += HOUR;
+    bot.postNote("⏰ Reminder: send the invoice");
+    scripts.push(say("- Jane is waiting on the deck.\n- Frank wants a review."));
+
+    await bot.checkIn("hourly");
+
+    const prompt = JSON.stringify(requests[1].content);
+    expect(prompt).toContain("REPLACES the unread post");
+    expect(prompt.match(/Jane is waiting on the deck/g)).toHaveLength(1);
+    expect(bot.thread(conversationId)!.turns.map((turn) => turn.text)).toEqual([
+      "⏰ Reminder: send the invoice",
+      "- Jane is waiting on the deck.\n- Frank wants a review.",
+    ]);
+  });
+
+  it("should keep an unread post when the next check-in finds nothing new or fails", async () => {
+    bot.mainChat();
+    now += 1000;
+    scripts.push(say("- Jane is waiting."));
+    const { conversationId } = await bot.checkIn("brief");
+    now += HOUR;
+    scripts.push(say("NOTHING_NEW"));
+    await bot.checkIn("hourly");
+    now += HOUR;
+    scripts.push(async () => ({ isError: true, text: "Overloaded" }));
+    await bot.checkIn("hourly");
+
+    expect(bot.thread(conversationId)!.turns.map((turn) => turn.text)).toEqual(["- Jane is waiting."]);
+  });
+
+  it("should add a separate post once Ryan has looked at the last one", async () => {
+    bot.mainChat();
+    now += 1000;
+    scripts.push(say("- Jane is waiting."));
+    const { conversationId } = await bot.checkIn("brief");
+    now += 1000;
+    bot.markSeen(conversationId);
+    now += HOUR;
+    scripts.push(say("- Frank wants a review."));
+
+    await bot.checkIn("hourly");
+
+    expect(JSON.stringify(requests[1].content)).not.toContain("REPLACES");
+    expect(bot.thread(conversationId)!.turns.map((turn) => turn.text)).toEqual(["- Jane is waiting.", "- Frank wants a review."]);
+  });
+
+  it("should keep a post Ryan opens while its replacement is being written", async () => {
+    bot.mainChat();
+    now += 1000;
+    scripts.push(say("- Jane is waiting."));
+    const { conversationId } = await bot.checkIn("brief");
+    now += HOUR;
+    scripts.push(async (request) => {
+      bot.markSeen(conversationId);
+      now += 1000;
+      return say("- Jane is waiting.\n- Frank wants a review.")(request);
+    });
+
+    await bot.checkIn("hourly");
+
+    expect(bot.thread(conversationId)!.turns).toHaveLength(2);
+  });
+
   it("should leave nothing behind when a check-in finds nothing new or fails", async () => {
     scripts.push(say("NOTHING_NEW"));
     const quiet = await bot.checkIn("hourly");

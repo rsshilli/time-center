@@ -18,7 +18,7 @@ import { TodoStore } from "../../src/main/todos/TodoStore";
  * linked in the brief, the brief must post, and nothing it writes may show its tags.
  */
 describe.skipIf(process.env.RYANBOT_LIVE !== "1")("RyanBot check-ins live", () => {
-  it("should post a brief that links the side chat needing Ryan, and post an hourly one only with something new", async () => {
+  it("should post a brief that links the side chat needing Ryan, then one updated post in its place when he hasn't looked", async () => {
     const store = new Store(":memory:");
     const assistant = new AssistantStore(store.db);
     const todos = new TodoStore(store.db);
@@ -68,10 +68,18 @@ describe.skipIf(process.env.RYANBOT_LIVE !== "1")("RyanBot check-ins live", () =
       expect(/<notify>|<react|NOTHING_NEW/.test(posts[0].text)).toBe(false);
       expect(assistant.listApprovals(brief.conversationId).filter((card) => card.state === "waiting")).toEqual([]);
 
+      // He hasn't looked since, and one more chat needs him: the next check-in rewrites the brief into one full post.
+      const extra = assistant.createConversation("Venue contract for the offsite", Date.now());
+      assistant.markSeen(extra, Date.now() - 60_000);
+      assistant.addMessage(extra, "assistant", [{ type: "text", text: "The venue needs the signed contract by 5 PM today." }], Date.now());
       const hourly = await bot.checkIn("hourly");
       console.log("HOURLY:", hourly, bot.thread(brief.conversationId)!.turns.map((turn) => turn.text));
       expect(hourly.error).toBeNull();
-      expect(bot.thread(brief.conversationId)!.turns).toHaveLength(hourly.posted ? 2 : 1);
+      expect(hourly.posted).toBe(true);
+      const after = bot.thread(brief.conversationId)!.turns;
+      expect(after).toHaveLength(1);
+      expect(after[0].text).toContain(`(#/ryanbot/${side})`);
+      expect(after[0].text).toContain(`(#/ryanbot/${extra})`);
     } finally {
       mcp.close();
       store.close();
